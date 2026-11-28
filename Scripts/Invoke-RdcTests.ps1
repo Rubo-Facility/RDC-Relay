@@ -1,7 +1,8 @@
 # NEXT-R09 phase 1: explicit, reviewed Fast profile. Development only.
 # Full/Release are deliberately fail-closed until inventory and gates are reviewed.
 [CmdletBinding()]
-param([ValidateSet('Fast','Full','Release')][string]$Profile='Fast')
+param([ValidateSet('Fast','Full','Release')][string]$Profile='Fast',
+      [ValidateRange(1,90)][int]$MaxSuiteSeconds=90)
 $ErrorActionPreference='Stop'
 $root=Split-Path -Parent $PSScriptRoot
 $tests=Join-Path $root 'Tests'
@@ -69,13 +70,40 @@ if($Profile -ne 'Fast'){
             $errStream=[IO.File]::Open($stderr,[IO.FileMode]::CreateNew,[IO.FileAccess]::Write,[IO.FileShare]::Read)
             $started=$p.Start()
             if(-not $started){throw 'PROCESS_START_FAILED'}
-            $outTask=$p.StandardOutput.BaseStream.CopyToAsync($outStream)
-            $errTask=$p.StandardError.BaseStream.CopyToAsync($errStream)
+            # Read bounded chunks ourselves, not an unbounded CopyToAsync.
+            # At most 2 MiB per stream is ever persisted, including on timeout.
             $limit=2097152
+            $streams=@(
+                @{Input=$p.StandardOutput.BaseStream;Output=$outStream;Buffer=(New-Object byte[] 16384);Pending=$null;Done=$false;Bytes=0},
+                @{Input=$p.StandardError.BaseStream;Output=$errStream;Buffer=(New-Object byte[] 16384);Pending=$null;Done=$false;Bytes=0}
+            )
+            foreach($stream in $streams){
+                $stream.Pending=$stream.Input.ReadAsync($stream.Buffer,0,$stream.Buffer.Length)
+            }
             $reason=''
-            while(-not $p.WaitForExit(250)){
-                if($sw.Elapsed.TotalSeconds -ge $suite.Timeout){$reason='TIMEOUT';break}
-                if((Get-Item -LiteralPath $stdout).Length -gt $limit -or (Get-Item -LiteralPath $stderr).Length -gt $limit){$reason='OUTPUT_LIMIT';break}
+            $exitObserved=$null
+            $deadline=[Math]::Min($suite.Timeout,$MaxSuiteSeconds)
+            while($true){
+                foreach($stream in $streams){
+                    if($stream.Done -or -not $stream.Pending.IsCompleted){continue}
+                    $n=$stream.Pending.GetAwaiter().GetResult()
+                    if($n -eq 0){$stream.Done=$true;continue}
+                    $take=[Math]::Min($n,$limit-$stream.Bytes)
+                    if($take -gt 0){
+                        $stream.Output.Write($stream.Buffer,0,$take)
+                        $stream.Bytes+=$take
+                    }
+                    if($take -lt $n){$reason='OUTPUT_LIMIT';break}
+                    $stream.Pending=$stream.Input.ReadAsync($stream.Buffer,0,$stream.Buffer.Length)
+                }
+                if($reason){break}
+                if($p.HasExited){
+                    if($null -eq $exitObserved){$exitObserved=$sw.Elapsed.TotalSeconds}
+                    if($streams[0].Done -and $streams[1].Done){break}
+                    if($sw.Elapsed.TotalSeconds-$exitObserved -ge 2){$reason='OUTPUT_DRAIN_TIMEOUT';break}
+                }
+                if($sw.Elapsed.TotalSeconds -ge $deadline){$reason='TIMEOUT';break}
+                Start-Sleep -Milliseconds 10
             }
             if($reason){
                 # Never kill an unknown tree or continue alongside an unresolved test.
@@ -84,22 +112,15 @@ if($Profile -ne 'Fast'){
                 continue
             }
             $code=$p.ExitCode
-            if(-not [Threading.Tasks.Task]::WaitAll([Threading.Tasks.Task[]]@($outTask,$errTask),2000)){
-                Add-Result $name 'NOT CHECKED' 'OUTPUT_DRAIN_TIMEOUT' $code $sw.Elapsed.TotalSeconds $null
-                $halt=$true;continue
-            }
             $outStream.Dispose();$outStream=$null
             $errStream.Dispose();$errStream=$null
-            if((Get-Item -LiteralPath $stdout).Length -gt $limit -or (Get-Item -LiteralPath $stderr).Length -gt $limit){
-                Add-Result $name 'FAIL' 'OUTPUT_LIMIT' $code $sw.Elapsed.TotalSeconds $null;continue
-            }
             if($code -ne 0 -or (Get-Item -LiteralPath $stderr).Length -ne 0){
                 Add-Result $name 'FAIL' 'CHILD_ERROR' $code $sw.Elapsed.TotalSeconds $null;continue
             }
             $output=[IO.File]::ReadAllText($stdout)
             $pattern='(?m)^'+[regex]::Escape($suite.Marker)+'_PASS=([0-9]+)(?: FAIL=0)?\s*$'
             $matchesFound=[regex]::Matches($output,$pattern)
-            if($matchesFound.Count -ne 1 -or $output -match '(?m)^FAIL(?:\s|=)' -or [int]$matchesFound[0].Groups[1].Value -le 0){
+            if($matchesFound.Count -ne 1 -or $output -match '(?m)^(?:FAIL|NOT CHECKED)(?:\s|=)' -or [int]$matchesFound[0].Groups[1].Value -le 0){
                 Add-Result $name 'FAIL' 'COMPLETION_CONTRACT' $code $sw.Elapsed.TotalSeconds $null;continue
             }
             Add-Result $name 'PASS' 'VERIFIED_COMPLETION' $code $sw.Elapsed.TotalSeconds ([int]$matchesFound[0].Groups[1].Value)
@@ -120,6 +141,8 @@ $unchecked=@($results|Where-Object Status -eq 'NOT CHECKED').Count
 $overall=if($failed){'FAIL'}elseif($unchecked -or $passed -ne $plan.Count){'NOT CHECKED'}else{'PASS'}
 $summary=[pscustomobject]@{
     Schema=1;RunId=$runId;Profile=$Profile;Head=$head;Dirty=$dirty
+    RunnerSha256=(Get-FileHash -LiteralPath $PSCommandPath -Algorithm SHA256).Hash
+    MaxSuiteSeconds=$MaxSuiteSeconds
     Overall=$overall;ReleaseQualified=$false
     Passed=$passed;Failed=$failed;NotChecked=$unchecked
     Seconds=[Math]::Round($clock.Elapsed.TotalSeconds,2);Suites=@($results.ToArray())
