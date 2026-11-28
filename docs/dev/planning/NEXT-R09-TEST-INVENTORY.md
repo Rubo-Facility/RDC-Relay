@@ -193,3 +193,7 @@ See [NEXT-R09-TEST-AUDIT-SECURITY-RELEASE.md](NEXT-R09-TEST-AUDIT-SECURITY-RELEA
 ## UI/OS deep audit update (2026-11-29)
 
 See [NEXT-R09-TEST-AUDIT-UI-OS.md](NEXT-R09-TEST-AUDIT-UI-OS.md). Two isolated hidden-control/source runs: 21/21 suites, 694 reported assertions, 15.33s summed time; no real GPU/interactive/OS qualification. Keep behavioral state, locale, privacy, scrolling, measured pane bounds, and fallback contracts; consolidate duplicated resource, sizing and paint cases. Several Q-route UI scripts call Form.Show/ShowDialog and require separate isolated desktop review. Ten current OS fixture routes reviewed at source triage level; no actual process/registry trial in this tranche. No pruning, product changes or Full/Release qualification.
+
+## First cleanup update (2026-11-29)
+
+See [NEXT-R09-TEST-AUDIT-CLEANUP.md](NEXT-R09-TEST-AUDIT-CLEANUP.md), commit 7ff88fe. Remaining top-level source routes and key helper dependencies reviewed, full unique-case/nested fixture audit still pending. R09 branch head 6d57611 includes three corrected/simplified tests, new behavior-based update geometry and removal of one historical one-pixel script (legacy runner reference replaced). Baseline inventory above unchanged as historical record. Actual AuditCleanup 5/5 suites 92/92 PASS, 3.15s; two synthetic geometry defects caught; original source unchanged. Full/Release remain NOT CHECKED.
