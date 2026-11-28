@@ -30,7 +30,24 @@ Check ($runtime.Contains('AcceptManagedIdentityLine(cleanLine)')) 'Host consumes
 Check ($runtime.Contains('remoteSupervisor.NoteHostEvent("Owned Remote identity metadata received: "+field)')) 'Metadata mutation increments independent Remote revision'
 Check ($runtime.Contains('"remoteIdentity"') -and $runtime.Contains('managedMode?managedAccount:""')) 'Identity IPC data provided only by managed Host'
 Check ($gui.Contains('Set-AccountDisplay $safeUser')) 'Authenticated GUI updates existing original footer account'
-Check ($gui.Contains("('- Device Name: '") -and $gui.Contains("('- Device ID: '") -and $gui.Contains("('- User: '")) 'Original upper pane renders structured account and device header'
+# Verify localized projection binding and both catalogs; live layout is separate.
+$bindings=@(
+ @{Key='owner.fallback.label.user';Value='safeUser'},
+ @{Key='owner.fallback.label.deviceName';Value='safeDeviceName'},
+ @{Key='owner.fallback.label.deviceId';Value='safeDeviceId'}
+)
+foreach($binding in $bindings){
+ $label="Get-RdcOwnerUiText '"+$binding.Key+"'"
+ $fallback='if($'+$binding.Value+'){$'+$binding.Value+"}else{Get-RdcOwnerUiText 'owner.fallback.value.notReported'"
+ $matching=@($gui -split '\r?\n'|Where-Object{$_.Contains($label) -and $_.Contains($fallback)})
+ Check ($matching.Count -eq 1) ('localized projection uses validated '+$binding.Value+' or missing placeholder')
+}
+foreach($locale in @('ru-RU','en-US')){
+ $catalog=[RdcUiLanguage]::LoadResources($src,$locale)
+ $keys=@($bindings|ForEach-Object{$_.Key})+@('owner.fallback.value.notReported')
+ $texts=@($keys|ForEach-Object{if($catalog.ContainsKey($_)){[string]$catalog[$_]}else{''}})
+ Check ($texts.Count -eq 4 -and @($texts|Where-Object{[string]::IsNullOrWhiteSpace($_)}).Count -eq 0 -and @($texts|Select-Object -Unique).Count -eq 4) ('distinct nonempty identity labels and missing text '+$locale)
+}
 Check (-not $setup.Contains('MessageBoxIcon.Information')) 'Setup has no redundant informational completion popup'
 Check ($hostScript.Contains('RC1_OTHER_RELEASE_HOST_STILL_RUNNING')) 'New Full Host prevents cross-release duplicate Hosts'
 Write-Output ('RC1_OWNER_IDENTITY_PASS='+$passes+' FAIL='+$fails)
