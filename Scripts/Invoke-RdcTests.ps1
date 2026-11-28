@@ -53,10 +53,24 @@ if($Profile -ne 'Fast'){
         $stdout=Join-Path $reportDir ($name+'.stdout.log')
         $stderr=Join-Path $reportDir ($name+'.stderr.log')
         $sw=[Diagnostics.Stopwatch]::StartNew()
-        $p=$null
+        $p=$null;$outStream=$null;$errStream=$null;$started=$false
         try {
+            # Direct Process.Start holds the actual child handle, including quick exits.
             # No execution-policy change, elevation, product launch or network probe.
-            $p=Start-Process -FilePath $exe -ArgumentList ('-NoProfile -NonInteractive -File "'+$file+'"') -WorkingDirectory $tests -WindowStyle Hidden -RedirectStandardOutput $stdout -RedirectStandardError $stderr -PassThru
+            $psi=New-Object Diagnostics.ProcessStartInfo
+            $psi.FileName=$exe
+            $psi.Arguments='-NoProfile -NonInteractive -File "'+$file+'"'
+            $psi.WorkingDirectory=$tests
+            $psi.UseShellExecute=$false;$psi.CreateNoWindow=$true
+            $psi.RedirectStandardOutput=$true;$psi.RedirectStandardError=$true
+            $p=New-Object Diagnostics.Process
+            $p.StartInfo=$psi
+            $outStream=[IO.File]::Open($stdout,[IO.FileMode]::CreateNew,[IO.FileAccess]::Write,[IO.FileShare]::Read)
+            $errStream=[IO.File]::Open($stderr,[IO.FileMode]::CreateNew,[IO.FileAccess]::Write,[IO.FileShare]::Read)
+            $started=$p.Start()
+            if(-not $started){throw 'PROCESS_START_FAILED'}
+            $outTask=$p.StandardOutput.BaseStream.CopyToAsync($outStream)
+            $errTask=$p.StandardError.BaseStream.CopyToAsync($errStream)
             $limit=2097152
             $reason=''
             while(-not $p.WaitForExit(250)){
@@ -70,6 +84,12 @@ if($Profile -ne 'Fast'){
                 continue
             }
             $code=$p.ExitCode
+            if(-not [Threading.Tasks.Task]::WaitAll([Threading.Tasks.Task[]]@($outTask,$errTask),2000)){
+                Add-Result $name 'NOT CHECKED' 'OUTPUT_DRAIN_TIMEOUT' $code $sw.Elapsed.TotalSeconds $null
+                $halt=$true;continue
+            }
+            $outStream.Dispose();$outStream=$null
+            $errStream.Dispose();$errStream=$null
             if((Get-Item -LiteralPath $stdout).Length -gt $limit -or (Get-Item -LiteralPath $stderr).Length -gt $limit){
                 Add-Result $name 'FAIL' 'OUTPUT_LIMIT' $code $sw.Elapsed.TotalSeconds $null;continue
             }
@@ -85,8 +105,11 @@ if($Profile -ne 'Fast'){
             Add-Result $name 'PASS' 'VERIFIED_COMPLETION' $code $sw.Elapsed.TotalSeconds ([int]$matchesFound[0].Groups[1].Value)
         } catch {
             Add-Result $name 'NOT CHECKED' 'RUNNER_EXCEPTION' $null $sw.Elapsed.TotalSeconds $null
-            if($p -and -not $p.HasExited){$halt=$true}
+            if($started){$halt=$true}
         } finally {
+            if($started){$p.StandardOutput.Dispose();$p.StandardError.Dispose()}
+            if($outStream){$outStream.Dispose()}
+            if($errStream){$errStream.Dispose()}
             if($p){$p.Dispose()}
         }
     }
