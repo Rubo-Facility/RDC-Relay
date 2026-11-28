@@ -185,3 +185,7 @@ Keep these behavior/negative cases. GUI revision and readiness also contain sour
 - Legacy migration tests cover retired delivery/migration routes; keep current retirement guard Test-V16LegacyReleaseBuilderGate.ps1 until exact current absence/negative update behavior has replacement coverage.
 
 No pruning yet. Need review the remaining 128 baseline files outside the 5 previously reviewed Fast and 8 C suites at assertion/dependency level as appropriate; routing is complete, deep audit is not. In particular verify OS fixture ownership and artifact paths, resolve inconsistent outcome markers, establish coverage of updater/installer failure and rollback, UI accessibility/keyboard and real mixed-DPI, and measured long-run resource behavior. The latter are candidate gaps, not proven missing coverage until the rest of the suite is inspected.
+
+## Deep audit update (2026-11-29)
+
+See [NEXT-R09-TEST-AUDIT-SECURITY-RELEASE.md](NEXT-R09-TEST-AUDIT-SECURITY-RELEASE.md) for per-suite decisions, two reproduced stale assertions and current-vs-historical release build dependency evidence. Initial route H for Test-V16LegacyMigrationLease.ps1 is superseded: current release builder still compiles and uses the lease, so retain and move to isolated OS review. Initial routing counts above remain historical inventory, not an updated qualification manifest. Current audit runs: 10 passing numbered suites / 171 assertions, two failing suites, plus standalone retirement guard PASS. No tests deleted, no actual package built or release qualified.
