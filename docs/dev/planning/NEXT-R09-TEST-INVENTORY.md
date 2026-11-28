@@ -189,3 +189,7 @@ No pruning yet. Need review the remaining 128 baseline files outside the 5 previ
 ## Deep audit update (2026-11-29)
 
 See [NEXT-R09-TEST-AUDIT-SECURITY-RELEASE.md](NEXT-R09-TEST-AUDIT-SECURITY-RELEASE.md) for per-suite decisions, two reproduced stale assertions and current-vs-historical release build dependency evidence. Initial route H for Test-V16LegacyMigrationLease.ps1 is superseded: current release builder still compiles and uses the lease, so retain and move to isolated OS review. Initial routing counts above remain historical inventory, not an updated qualification manifest. Current audit runs: 10 passing numbered suites / 171 assertions, two failing suites, plus standalone retirement guard PASS. No tests deleted, no actual package built or release qualified.
+
+## UI/OS deep audit update (2026-11-29)
+
+See [NEXT-R09-TEST-AUDIT-UI-OS.md](NEXT-R09-TEST-AUDIT-UI-OS.md). Two isolated hidden-control/source runs: 21/21 suites, 694 reported assertions, 15.33s summed time; no real GPU/interactive/OS qualification. Keep behavioral state, locale, privacy, scrolling, measured pane bounds, and fallback contracts; consolidate duplicated resource, sizing and paint cases. Several Q-route UI scripts call Form.Show/ShowDialog and require separate isolated desktop review. Ten current OS fixture routes reviewed at source triage level; no actual process/registry trial in this tranche. No pruning, product changes or Full/Release qualification.
