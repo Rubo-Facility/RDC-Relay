@@ -157,3 +157,31 @@ F = existing Fast baseline (5); C = next core behavioral/stream tranche (8); Q =
 - V candidates: exact palette and historical pixel offset assertions are change-specific; retain contrast if required, semantic state mapping, asset identity and layout safety; replace exact baseline source equality with behavior checks where feasible. No aesthetic changes or test deletion approved by this register.
 - A/O/M routes require exact package, isolated test root, appropriate OS/desktop and/or explicit authority; no live Remote, security policy modification, reboot or unrelated process stop. A text scan is not runtime coverage.
 - Next: inspect dependencies and assertions per suite, map to risks in NEXT-R09-TEST-STRATEGY.md, run reviewed tranches with reports; then build consolidated Full and Release profiles. Maintain separate NOT CHECKED for unsupported gates.
+
+## First reviewed core tranche — actual run (2026-11-28)
+
+Reviewed source headers, assertion/marker contracts and fixture side effects for the C route; observer functions are dot-sourced as definitions, identity checks are replaced with synthetic fixtures before polling. Raw-log tests use GUID-scoped Temp roots and synthetic data; no normal Host construction or real Remote/network. No process-tree trial was included in this tranche.
+
+Actual STARMER run 59283794d6dc4eb49693c9ed23c9e43e: 8/8 suites, 169/169 reported assertions, exit 0, 6.83 s, zero syntax errors in the derived audit harness. Exact baseline d9b3539, dirty=true (new QA-only scripts); harness derived from the current runner with only the fixed C suite list and AuditCore report label, SHA256 DEEB0F41A98AA4B51010BF32161F63E4473278556B25BF21D1A11DE080445F5F. Retained locally in isolated worktree Scripts/Invoke-RdcAuditCore-20261128.ps1 and reports in Temp/RdcRelayTestRunner/run ID. AuditCore is not an added product/profile interface. Full and Release remain NOT CHECKED; no clean-commit or independent qualification claim.
+
+| Suite | Assertions | Contract |
+| --- | ---: | --- |
+| Test-V16ReadyLossFailClosed.ps1 | 52 | Genuine positive evidence, stale/negative proof, reject historical evidence |
+| Test-V16R3ObserverBufferedLines.ps1 | 23 | Buffered complete lines survive callback failure |
+| Test-V16R3ObserverStreamAfterFailure.ps1 | 19 | Partial-stream recovery and locked-file failures |
+| Test-V16Utf8StreamIntegrity.ps1 | 24 | Split multibyte input, rotation and correct decoding |
+| Test-V16RawLogParts.ps1 | 15 | Bounded byte sink, parts and collision refusal |
+| Test-V16RawLogPumpFailures.ps1 | 11 | Overflow, storage/read faults and cleanup |
+| Test-V16RawLogSessions.ps1 | 13 | Session publication, retained previous data, interrupted cleanup |
+| Test-V16OwnerGuiRemoteRevision.ps1 | 12 | Snapshot revision progresses independently of Host event; GUI refresh contract |
+
+Keep these behavior/negative cases. GUI revision and readiness also contain source-text assertions: replace fragile implementation assertions only when equivalent behavior-level seam exists, not just because a refactor changes source.
+
+## Confirmed examples of change-specific assertions
+
+- Test-V16DividerPalette.ps1: baseline Git blobs at 351109b/e232b1e, exact shader substitutions, exact RGB constants and byte-equivalent source spans; 34 previous assertions are a change qualification, not 34 independent behaviors. Includes syntax and base contrast checks; preserve necessary non-aesthetic checks separately. Test-V16GpuSoftwareFallback.ps1 already checks state mapping, recovery, hardware tier fallback, partial initialization and drag behavior; it also contains exact RGB and paint geometry. Consolidate duplicated color assertions; retain semantic mapping and essential fallback/paint safety. Do not change product palette.
+- Test-V16OwnerVersionTextUp1Pixel.ps1: exact historical 1px version-label shift, pixel-by-pixel equivalence outside target and legacy frame; archive candidate after confirming readable/unclipped version text and actionable update geometry are otherwise protected.
+- Test-V16OwnerStatusCapsule.ps1: compares historic 05bf30c source and exact geometry/pixels including old legacy circle; isolate actual status representation and nonclipping before retiring historical comparisons. Prior reported extracted C# compile issue remains a harness investigation, not proof of runtime regression.
+- Legacy migration tests cover retired delivery/migration routes; keep current retirement guard Test-V16LegacyReleaseBuilderGate.ps1 until exact current absence/negative update behavior has replacement coverage.
+
+No pruning yet. Need review remaining 128 baseline files (including Fast prior reviewed; 5 already in pilot) at assertion/dependency level as appropriate; routing is complete, deep audit is not. In particular verify OS fixture ownership and artifact paths, resolve inconsistent outcome markers, establish coverage of updater/installer failure and rollback, UI accessibility/keyboard and real mixed-DPI, and measured long-run resource behavior. The latter are candidate gaps, not proven missing coverage until the rest of the suite is inspected.
