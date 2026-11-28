@@ -3684,12 +3684,12 @@ public sealed class RdcGpuDividerHost : ElementHost {
 
         System.Windows.Media.Color rail = BlendColor(
             System.Windows.Media.Color.FromRgb(123,95,162),
-            System.Windows.Media.Color.FromRgb(255,199,41),
+            System.Windows.Media.Color.FromRgb(217,199,122),
             startupBlend
         );
         rail = BlendColor(
             rail,
-            System.Windows.Media.Color.FromRgb(242,36,51),
+            System.Windows.Media.Color.FromRgb(217,130,130),
             faultBlend
         );
         rail = BlendColor(
@@ -5057,11 +5057,11 @@ $headerDivider.Add_Paint({
             $softRect=[Drawing.Rectangle]::new(0,1,$w,[Math]::Max(1,$h-2))
             $lineRect=[Drawing.Rectangle]::new(0,[Math]::Max(1,[int][Math]::Floor($h/2)-1),$w,2)
             $soft=[Drawing.Drawing2D.LinearGradientBrush]::new(
-                $softRect,[Drawing.Color]::FromArgb(55,255,199,41),
+                $softRect,[Drawing.Color]::FromArgb(55,217,199,122),
                 [Drawing.Color]::FromArgb(55,123,95,162),
                 [Drawing.Drawing2D.LinearGradientMode]::Horizontal)
             $bright=[Drawing.Drawing2D.LinearGradientBrush]::new(
-                $lineRect,[Drawing.Color]::FromArgb(255,255,199,41),
+                $lineRect,[Drawing.Color]::FromArgb(255,217,199,122),
                 [Drawing.Color]::FromArgb(255,123,95,162),
                 [Drawing.Drawing2D.LinearGradientMode]::Horizontal)
             try {
