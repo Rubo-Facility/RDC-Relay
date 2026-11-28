@@ -105,7 +105,11 @@ public sealed class RdcOwnerRemoteState {
    if(pid!=observedPid){ResetToolActivity();epoch++;tail.Clear();cursor=0;}
    // Lost/uncertain link overrides stale tool activity, even if the Job
    // itself is still alive and its old tool start has no completion marker.
-   if(!alive||next=="Fault"||next=="Reconnecting"||next=="Disconnected")ResetToolActivity();
+   // Expiring the technical Ready lease is not a disconnect. Preserve the
+   // real in-flight call and bounded hold for the same live owned generation.
+   bool quietLease=alive&&pid==observedPid&&state=="Ready"&&next=="Reconnecting"&&
+    detail=="Remote channel unconfirmed; awaiting new connectivity evidence";
+   if(!alive||next=="Fault"||(next=="Reconnecting"&&!quietLease)||next=="Disconnected")ResetToolActivity();
    observedPid=pid;observedAlive=alive;stopApproved=alive;
    state=next;status=detail;revision++;
    AddDiagnostic("Managed state: "+next);

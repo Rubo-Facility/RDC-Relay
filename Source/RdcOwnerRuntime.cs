@@ -1235,6 +1235,7 @@ public sealed class RdcOwnerRuntime : IDisposable {
  // Strict Ready is retained for initial OAuth consent.
  string managedQuotaIdleAccount="";
  string managedDeliveryRecoveryAccount="",managedDeliveryRecoveryDevice="";
+ string managedStatusWriteDebugFingerprint="";
  string SelectQuotaAccount(bool freshOnly){
   if(!managedMode||observedMode||trialRoot!=null||disposed||exitRequested||WindowsEnding||
      accountLogoutProcess!=null||accountSwitchFaultLatched||managedProcess==null)return "";
@@ -2097,7 +2098,7 @@ void RefreshTrayMenu(){
    managedLogPath="";managedLogOffset=0;
    accountSwitchFaultLatched=false;
    toolJournal.Reset();
-   managedLogStream.Reset();managedAccount="";managedQuotaIdleAccount="";managedDeviceName="";managedDeviceId="";
+   managedLogStream.Reset();managedStatusWriteDebugFingerprint="";managedAccount="";managedQuotaIdleAccount="";managedDeviceName="";managedDeviceId="";
    ClearManagedDeliveryRecovery();
    managedBornUtcTicks=child.BornUtcTicks;managedBannerArt.Clear();managedBannerScanned=0;
    managedStartupHeader.Clear();managedStartupComplete=false;managedStartupScanned=0;
@@ -2440,7 +2441,9 @@ void RefreshTrayMenu(){
  // not a connection proof. Allow only the known console status glyph prefixes.
  static string RemoteStatusText(string line){
   string text=(line??"").TrimStart();
-  foreach(string prefix in new[]{"🔌 ","✅ ","❌ ","⚠️ ","⚠ ","ℹ️ ","🔄 "}){
+  // The device startup report uses this specific nested error line.
+  if(text.StartsWith("- ❌ Realtime channel is not open:",StringComparison.Ordinal))text=text.Substring(2);
+  foreach(string prefix in new[]{"🔌 ","✅ ","❌ ","⚠️ ","⚠ ","ℹ️ ","🔄 ","⏱️ ","🔐 ","✓ "}){
    if(text.StartsWith(prefix,StringComparison.Ordinal)){
     text=text.Substring(prefix.Length).TrimStart();break;
    }
@@ -2456,6 +2459,10 @@ void RefreshTrayMenu(){
   string statusLine=RemoteStatusText(line);
   // Negative evidence must be consumed immediately, even while the private
   // Job is still alive. These signatures match the proven legacy classifier.
+  if(HasRemoteStatus(statusLine,"Failed to update device status:")||
+     HasRemoteStatus(statusLine,"[DEBUG] Failed to set status online:")){
+   next="Fault";return "Remote status update failed";
+  }
   if(HasRemoteStatus(statusLine,"Channel error:")||
      HasRemoteStatus(statusLine,"Channel closed")||
      HasRemoteStatus(statusLine,"Device marked as offline")||
@@ -2467,9 +2474,7 @@ void RefreshTrayMenu(){
      HasRemoteStatus(statusLine,"Channel subscription timed out")||
      HasRemoteStatus(statusLine,"Presence track remained unavailable")||
      HasRemoteStatus(statusLine,"Presence published but the device row could not be updated")||
-     HasRemoteStatus(statusLine,"Channel joined but the device row could not be updated")||
-     HasRemoteStatus(statusLine,"Failed to update device status:")||
-     HasRemoteStatus(statusLine,"[DEBUG] Failed to set status online:")){
+     HasRemoteStatus(statusLine,"Channel joined but the device row could not be updated")){
    next="Fault";return "Remote channel unavailable";
   }
   if(HasRemoteStatus(statusLine,"Local Desktop Commander MCP went away")||
@@ -2538,7 +2543,10 @@ void RefreshTrayMenu(){
   if(next=="")return;
   string status=RemoteStatusText(line);
   bool transient=next=="Fault"&&(HasRemoteStatus(status,"Channel error:")||
-   HasRemoteStatus(status,"Channel closed")||HasRemoteStatus(status,"Channel subscription timed out"));
+   HasRemoteStatus(status,"Channel closed")||HasRemoteStatus(status,"Channel subscription timed out")||
+   HasRemoteStatus(status,"Failed to update device status:")||
+   HasRemoteStatus(status,"[DEBUG] Failed to set status online:")||
+   HasRemoteStatus(status,"Channel joined but the device row could not be updated"));
   if(transient){
    string account=SelectQuotaAccount(false);
    if(!String.IsNullOrEmpty(account)&&!String.IsNullOrEmpty(managedDeviceId)){
@@ -2555,7 +2563,10 @@ void RefreshTrayMenu(){
     @"\A\uD83D\uDD27 Received tool call [0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}: [a-z][a-z0-9_]{1,39} \{.*\} metadata: \{.*\}\z");
  }
  void ObserveManagedDeliveryRecovery(string line,string marker){
-  if(managedState!="Fault"||managedDetail!="Remote channel unavailable"||
+  bool recoverable=(managedState=="Fault"&&
+   (managedDetail=="Remote channel unavailable"||managedDetail=="Remote status update failed"))||
+   (managedState=="Reconnecting"&&managedDetail=="Remote status update failed");
+  if(!recoverable||
      String.IsNullOrEmpty(managedDeliveryRecoveryAccount)||
      !String.Equals(managedAccount,managedDeliveryRecoveryAccount,StringComparison.OrdinalIgnoreCase)||
      !String.Equals(managedDeviceId,managedDeliveryRecoveryDevice,StringComparison.Ordinal)||
@@ -2572,8 +2583,10 @@ void RefreshTrayMenu(){
  }
  void MarkManagedReadinessUnconfirmed(string detail,bool fault){
   ClearManagedDeliveryRecovery();
+  if(detail!="Remote channel unconfirmed; awaiting new connectivity evidence")managedStatusWriteDebugFingerprint="";
   if(managedState!="Ready"&&!(managedState=="Reconnecting"&&
-     managedDetail=="Remote channel unconfirmed; awaiting new connectivity evidence"))return;
+     (managedDetail=="Remote channel unconfirmed; awaiting new connectivity evidence"||
+      managedDetail=="Remote status update failed")))return;
   if(detail!="Remote channel unconfirmed; awaiting new connectivity evidence")managedQuotaIdleAccount="";
   managedReadyEvidenceUtc=DateTime.MinValue;
   managedState=fault?"Fault":"Reconnecting";
@@ -2594,7 +2607,7 @@ void RefreshTrayMenu(){
   if(!managedMode||managedProcess==null||!managedProcess.HasStarted)return;
   if(!managedProcess.Running){
    managedReadyEvidenceUtc=DateTime.MinValue;
-   ClearManagedDeliveryRecovery();managedQuotaIdleAccount="";
+   ClearManagedDeliveryRecovery();managedQuotaIdleAccount="";managedStatusWriteDebugFingerprint="";
    managedLogStream.Reset();
    if(managedLogSessions!=null){
     try{FinishManagedLog(0);}
@@ -2626,7 +2639,7 @@ void RefreshTrayMenu(){
    using(var stream=new FileStream(managedLogPath,FileMode.Open,FileAccess.Read,
      FileShare.ReadWrite|FileShare.Delete)){
     if(stream.Length<managedLogOffset){
-     managedLogOffset=0;managedLogStream.Reset();toolJournal.Reset();
+     managedLogOffset=0;managedLogStream.Reset();managedStatusWriteDebugFingerprint="";toolJournal.Reset();
      MarkManagedReadinessUnconfirmed("Remote log rotated; awaiting fresh evidence",false);
     }
     long count=Math.Min(32768,stream.Length-managedLogOffset);
@@ -2669,9 +2682,9 @@ void RefreshTrayMenu(){
   }
  }
  void FaultManagedCapture(){
-  ClearManagedDeliveryRecovery();managedQuotaIdleAccount="";
+  ClearManagedDeliveryRecovery();managedQuotaIdleAccount="";managedStatusWriteDebugFingerprint="";
   if(managedState=="Ready")MarkManagedReadinessUnconfirmed("Remote log stream unconfirmed",true);
-  else if(managedState!="Fault"){
+  else if(managedState!="Fault"||managedDetail=="Remote status update failed"){
    managedReadyEvidenceUtc=DateTime.MinValue;managedState="Fault";managedDetail="Remote log stream unconfirmed";
    remoteSupervisor.ManagedStatus(managedProcess.Pid,true,managedState,managedDetail);
   }
@@ -2686,6 +2699,13 @@ void RefreshTrayMenu(){
    return line.Substring(11);
   return line;
  }
+ // Match the identical failure suffix only, without retaining or publishing it.
+ static string StatusWriteFingerprint(string status,string prefix){
+  if(!HasRemoteStatus(status,prefix))return "";
+  using(var sha=System.Security.Cryptography.SHA256.Create()){
+   return Convert.ToBase64String(sha.ComputeHash(Encoding.UTF8.GetBytes(status.Substring(prefix.Length).Trim())));
+  }
+ }
  void AcceptManagedBytes(byte[] buffer,int read){
     string[] lines=managedLogStream.Feed(buffer,0,read);
     if(lines.Length==0)return;
@@ -2693,6 +2713,14 @@ void RefreshTrayMenu(){
     // The store keeps only the last 64 sanitized entries for the GUI.
     for(int i=0;i<lines.Length;i++){
      string cleanLine=ManagedConsoleLine(lines[i]);
+     // v0.3.4 emits adjacent debug and public messages for one failed online write.
+     // Retain the first, even across chunks; a standalone public message is valid.
+     string statusLine=RemoteStatusText(cleanLine);
+     string publicFailure=StatusWriteFingerprint(statusLine,"Failed to update device status:");
+     bool duplicateStatusWrite=!String.IsNullOrEmpty(publicFailure)&&
+      String.Equals(managedStatusWriteDebugFingerprint,publicFailure,StringComparison.Ordinal);
+     managedStatusWriteDebugFingerprint=StatusWriteFingerprint(statusLine,"[DEBUG] Failed to set status online:");
+     if(duplicateStatusWrite)continue;
      AcceptManagedBannerArt(cleanLine);
      AcceptManagedIdentityLine(cleanLine);
      AcceptManagedStartupLine(cleanLine);
@@ -2708,6 +2736,13 @@ void RefreshTrayMenu(){
      remoteSupervisor.AddSyntheticLogLine(marker);
      if(next!=""){
       NoteManagedTransportTransition(cleanLine,next);
+      // A bookkeeping failure is not proof that an established transport died.
+      // Do not replace an existing stronger fault with a weaker observation.
+      if(marker=="Remote status update failed"){
+       if(managedState=="Fault"&&managedDetail!="Remote status update failed")continue;
+       if(!String.IsNullOrEmpty(managedDeliveryRecoveryAccount)&&
+          (managedState=="Ready"||managedState=="Reconnecting"))next="Reconnecting";
+      }
       if(next=="Ready"&&managedLogPump!=null&&(managedLogPump.ParserFault||managedLogPump.ReadFault)){FaultManagedCapture();return;}
       if(next=="Ready"&&!managedSessionAccepted&&managedLogSessions!=null&&managedLogPump!=null&&!managedLogPump.StorageFault){
        try{managedLogSessions.Accept();managedSessionAccepted=true;}

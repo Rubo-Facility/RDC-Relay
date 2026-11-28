@@ -18,6 +18,7 @@ $ru=[RdcUiLanguage]::LoadResources($source,'ru-RU')
 $en=[RdcUiLanguage]::LoadResources($source,'en-US')
 Check ($ru.Count -eq $en.Count -and $ru.Count -ge 135) 'both new resource catalogs load with all journal and notification keys'
 $script:ownerUiTexts=$ru
+Check ((Format-Rc1JournalLine 21 'Remote status update failed') -ceq '000021 │ ⚠️ Ошибка обновления статуса Remote') 'Russian status-write failure is not channel unavailable'
 Check ((Get-Rc1JournalUiText 'journal.ack.switchAccountAccepted' '') -ceq
  'Host принял смену аккаунта; ожидается штатный выход и новый вход.' -and
  (Get-Rc1JournalUiText 'journal.ack.actionConfirmed' '').Replace('{action}','START') -ceq
@@ -29,6 +30,7 @@ Add-Rc1OwnerDetailedEvent 'Remote' (Format-Rc1JournalLine 9 'Remote connected')
 $oldLine=[string]$script:ownerDetailedJournal[0]
 Check ($oldLine.Contains('UTC / получено] [Remote]') -and $oldLine.EndsWith('🔌 Remote → подключён')) 'new Russian detailed entry stamped once with received time'
 $script:ownerUiTexts=$en
+Check ((Format-Rc1JournalLine 21 'Remote status update failed') -ceq '000021 │ ⚠️ Remote status update failed') 'English status-write failure is not channel unavailable'
 Check ((Get-Rc1JournalUiText 'journal.ack.switchAccountAccepted' '') -ceq
  'Host accepted the account switch; waiting for the normal sign-out and new sign-in.' -and
  (Get-Rc1JournalUiText 'journal.ack.actionConfirmed' '').Replace('{action}','START') -ceq

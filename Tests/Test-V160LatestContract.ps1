@@ -16,6 +16,10 @@ Header '   - Version: 0.3.4 token=fixture' $false
 Header '   - Version: 99999999999.3.4' $false
 Header '   - Server URL: https://private.invalid/fixture' $false
 Marker 'Waiting for authorization' 'AuthPending'
+Marker ([char]::ConvertFromUtf32(0x1F510)+' Authenticating with Remote MCP server...') 'AuthPending'
+Marker ([string][char]0x23F1+[char]0xFE0F+' Channel subscription timed out, Reconnecting...') 'Fault'
+Marker ('   - '+[char]0x274C+' Realtime channel is not open: fixture') 'Fault'
+Marker ([char]0x2713+' Device marked as offline (blocking)') 'Fault'
 Marker ([char]0x2705+' Device ready:') 'Ready'
 Marker 'Device ready: untrusted suffix' ''
 Marker 'Device registered, but NOT reachable - no command can arrive yet:' 'Fault'

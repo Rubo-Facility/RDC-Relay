@@ -34,6 +34,8 @@ $rows=@(
  @{State='AuthPending';Detail='Authentication pending';Observed=$false;Name='Подключение';Info='Ожидание подтверждения'},
  @{State='AuthPending';Detail='Official device logout in progress';Observed=$false;Name='Подключение';Info='Выход из аккаунта'},
  @{State='Reconnecting';Detail='Local MCP recovering';Observed=$false;Name='Восстановление';Info='Восстановление связи'},
+ @{State='Reconnecting';Detail='Remote status update failed';Observed=$false;Name='Восстановление';Info='Ошибка обновления статуса'},
+ @{State='Fault';Detail='Remote status update failed';Observed=$false;Name='Ошибка связи';Info='Ошибка обновления статуса'},
  @{State='Fault';Detail='Remote channel unavailable';Observed=$false;Name='Ошибка связи';Info='Канал недоступен'},
  @{State='Fault';Detail='Remote start failed';Observed=$false;Name='Ошибка связи';Info='Не удалось запустить Remote'},
  @{State='Fault';Detail='Remote startup failed; inspect Host status and retry manually';Observed=$false;Name='Ошибка связи';Info='Запустите Remote вручную'},
@@ -81,6 +83,9 @@ Check (-not $observedWait.Waiting -and -not $realRecovery.Waiting -and $realReco
 $busyEn=Get-Rc1OwnerConnectionText 'Ready' 'Remote connected' $false 'working'
 $busyQuietEn=Get-Rc1OwnerConnectionText 'Reconnecting' 'Remote channel unconfirmed; awaiting new connectivity evidence' $false 'working'
 $busyFaultEn=Get-Rc1OwnerConnectionText 'Fault' 'Remote channel unavailable' $false 'working'
+$statusWarnEn=Get-Rc1OwnerConnectionText 'Reconnecting' 'Remote status update failed' $false 'idle'
+$statusFaultEn=Get-Rc1OwnerConnectionText 'Fault' 'Remote status update failed' $false 'idle'
+Check (-not $statusWarnEn.Waiting -and $statusWarnEn.Name -ceq 'Reconnecting' -and $statusWarnEn.Detail -ceq 'Status update failed; awaiting evidence' -and $statusFaultEn.Name -ceq 'Connection error' -and $statusFaultEn.Detail -ceq $statusWarnEn.Detail) 'status write failure distinguished from a lost channel in English'
 Check ($busyEn.Name -ceq 'Connected' -and $busyEn.Detail -ceq 'Processing request') 'active request changes only the secondary line'
 Check ($busyQuietEn.Name -ceq 'Connected' -and $busyQuietEn.Waiting -and $busyQuietEn.Detail -ceq 'Processing request') 'quiet lease expiry still displays actual request activity'
 Check ($busyFaultEn.Detail -ceq 'Channel unavailable') 'actual fault retains priority over activity'
