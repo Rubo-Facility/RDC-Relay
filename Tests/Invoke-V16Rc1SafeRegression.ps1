@@ -16,7 +16,7 @@ $names=@(
  'Test-V16OwnerLiveActivity.ps1','Test-V16OwnerCompactJournal.ps1',
  'Test-V16LowerActivityRail.ps1',
  'Test-V16OwnerAdaptiveJournal.ps1','Test-V16OwnerQuotaFooter.ps1','Test-V16OwnerUpdateDemo.ps1',
- 'Test-V16OwnerUpdateWidth.ps1','Test-V16OwnerVersionTextUp1Pixel.ps1',
+ 'Test-V16OwnerUpdateWidth.ps1','Test-V16UpdateNoticeGeometry.ps1',
  'Test-V16OwnerRealUpdateNotice.ps1',
  'Test-V16ActivityPaneMinimum.ps1','Test-V16OwnerWindowMinimumContract.ps1',
  'Test-V16OwnerEmojiFont.ps1',
