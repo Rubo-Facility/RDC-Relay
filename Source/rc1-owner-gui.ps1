@@ -648,6 +648,17 @@ function Start-RdcOwnerGui {
       Start-DividerRecoveryFlash
      }
      Set-DividerFaultState ($toolFault -or $remoteFault)
+     # Software-only rendering follows the same sanitized snapshot. Quiet lease
+     # expiry is not a reconnect warning. A hard fault always wins.
+     if(!$gpuDivider){
+      $quiet=$script:ownerManagedMode -and $remoteLinkState -ceq 'Reconnecting' -and
+       [string]$remoteSnapshot.status -ceq 'Remote channel unconfirmed; awaiting new connectivity evidence'
+      $semantic=if($toolFault -or $remoteFault){'fault'}
+       elseif($remoteLinkState -in @('Connecting','AuthPending','Reconnecting') -and !$quiet){'warning'}
+       elseif($remoteLinkState -ceq 'Ready' -or $quiet){if($toolActivity -ne 'idle'){'working'}else{'idle'}}
+       else{'offline'}
+      Set-RdcSoftwareDividerVisual $semantic (($script:ownerLastToolFault -and !$toolFault) -or $recoveredLink)
+     }
      $script:ownerLastToolFault=$toolFault
      $script:ownerLastRemoteLinkState=$remoteLinkState
      # Read-only Host diagnostic tail is distinct from compact tool rows.
@@ -901,6 +912,7 @@ function Start-RdcOwnerGui {
      $finish.Enabled=$false
      $reconnectItem.Enabled=$false
      Set-DividerWorkState $false
+     Set-RdcSoftwareDividerVisual 'warning'
      $script:ownerLastSafePresentation=$null
      Set-State (Get-RdcOwnerUiText 'owner.error.hostName' 'Связь с Host') (Get-RdcOwnerUiText 'owner.error.hostDetail' 'Состояние неизвестно; остановка недоступна') ([Drawing.Color]::Khaki)
     }

@@ -1684,6 +1684,10 @@ public class RdcDividerDragPreview : Control {
     private Bitmap hScrollImage;
     private Bitmap cornerImage;
     private int dividerY;
+    private int railHeight=7;
+    public int RailHeight {get{return railHeight;}set{railHeight=Math.Max(7,value);}}
+    public bool SoftwareDivider {get;set;}
+    public Color SoftwareDividerColor {get;set;}
 
     private readonly System.Windows.Forms.Timer fadeTimer;
     private readonly System.Diagnostics.Stopwatch fadeWatch =
@@ -1892,7 +1896,7 @@ public class RdcDividerDragPreview : Control {
     }
 
     public void UpdateDivider(int value) {
-        dividerY = Math.Max(0,Math.Min(Math.Max(0,Height-7),value));
+        dividerY = Math.Max(0,Math.Min(Math.Max(0,Height-RailHeight),value));
         Invalidate();
         Update();
     }
@@ -1920,8 +1924,8 @@ public class RdcDividerDragPreview : Control {
         e.Graphics.Clear(BackColor);
         e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
 
-        int splitY = Math.Max(0,Math.Min(Math.Max(0,Height-7),dividerY));
-        int lowerTop = Math.Min(Height,splitY+7);
+        int splitY = Math.Max(0,Math.Min(Math.Max(0,Height-RailHeight),dividerY));
+        int lowerTop = Math.Min(Height,splitY+RailHeight);
         int scrollSize = 17;
         int contentWidth = Math.Max(0,Width-scrollSize);
         int bottomBarTop = Math.Max(0,Height-scrollSize);
@@ -2132,7 +2136,7 @@ public class RdcDividerDragPreview : Control {
         int topPurpleY = splitY;
         int bottomPurpleY = Math.Min(
             Height-1,
-            splitY+6);
+            splitY+RailHeight-1);
         int dividerHeight = Math.Max(
             0,
             bottomPurpleY-topPurpleY+1);
@@ -2248,6 +2252,10 @@ public class RdcDividerDragPreview : Control {
                 dividerHeight);
         }
 
+        if(SoftwareDivider){
+            RdcSoftwareDivider.Paint(e.Graphics,new Rectangle(0,topPurpleY,Width,dividerHeight),SoftwareDividerColor,SystemInformation.HighContrast);
+            return;
+        }
         using (Pen purple = new Pen(Color.FromArgb(123,95,162),1f))
         using (Pen orangeLine = new Pen(Color.FromArgb(191,118,67),1f)) {
             e.Graphics.DrawLine(
@@ -2272,6 +2280,34 @@ public class RdcDividerDragPreview : Control {
     }
 }
 
+// GDI-only status tube; same 13px thickness and 2px rim as the upper capsule.
+public static class RdcSoftwareDivider {
+    public static void Paint(Graphics g, Rectangle bounds, Color color, bool highContrast) {
+        if(bounds.Width<1 || bounds.Height<5)return;
+        // Continuous glass tube: square ends flush with both panel walls.
+        // Only the vertical contour is inset, never the horizontal span.
+        int h=bounds.Height<=7?bounds.Height:Math.Min(13,bounds.Height-2);
+        var r=new Rectangle(bounds.X,bounds.Y+(bounds.Height-h)/2,bounds.Width,h);
+        GraphicsState saved=g.Save();
+        try {
+            g.SmoothingMode=SmoothingMode.None;
+            g.PixelOffsetMode=PixelOffsetMode.Default;
+            if(highContrast){
+                using(var b=new SolidBrush(color))g.FillRectangle(b,r);
+                return;
+            }
+            using(var rim=new SolidBrush(Color.FromArgb((int)(color.R*.70),(int)(color.G*.70),(int)(color.B*.70))))g.FillRectangle(rim,r);
+            int inset=h<=7?1:2;
+            var inner=new Rectangle(r.X,r.Y+inset,r.Width,r.Height-2*inset);
+            if(inner.Height<1)return;
+            using(var body=new SolidBrush(color))g.FillRectangle(body,inner);
+            g.SetClip(inner,CombineMode.Intersect);
+            var shine=new RectangleF(inner.X,inner.Y+.5f,inner.Width,Math.Min(h<=7?2f:3.5f,inner.Height));
+            using(var gloss=new LinearGradientBrush(shine,Color.FromArgb(110,255,255,255),Color.FromArgb(0,255,255,255),LinearGradientMode.Vertical))
+                g.FillRectangle(gloss,shine);
+        }finally{g.Restore(saved);}
+    }
+}
 public class RdcLogBox : RichTextBox {
     private const int WM_HSCROLL = 0x0114;
     private const int WM_VSCROLL = 0x0115;
@@ -5035,40 +5071,26 @@ $headerVScroll.Vertical = $true
 $headerVScroll.Dock = 'Fill'
 $headerVScroll.Margin = New-Object Windows.Forms.Padding(0)
 
-$headerDivider = New-Object Windows.Forms.Panel
+$headerDivider = if($OwnerGui){New-Object RdcBufferedPanel}else{New-Object Windows.Forms.Panel}
+$script:softwareDividerColor=[Drawing.Color]::FromArgb(112,115,120)
+$script:softwareDividerBase='offline'
+$script:softwareDividerRecovery=$null
 $headerDivider.Dock = 'Fill'
 $headerDivider.Margin = New-Object Windows.Forms.Padding(0)
 $headerDivider.BackColor = [Drawing.Color]::FromArgb(18,20,23)
 $headerDivider.Cursor = [Windows.Forms.Cursors]::SizeNS
 $headerDivider.Add_Paint({
     param($sender,$e)
+    if($OwnerGui -and $null -eq $gpuDivider){
+        [RdcSoftwareDivider]::Paint($e.Graphics,$sender.ClientRectangle,$script:softwareDividerColor,[Windows.Forms.SystemInformation]::HighContrast)
+        return
+    }
     $pen = New-Object Drawing.Pen([Drawing.Color]::FromArgb(123,95,162),1)
     try {
         $topY = 0
         $bottomY = [Math]::Max(0,$sender.ClientSize.Height-1)
         $e.Graphics.DrawLine($pen,0,$topY,$sender.ClientSize.Width,$topY)
         $e.Graphics.DrawLine($pen,0,$bottomY,$sender.ClientSize.Width,$bottomY)
-        # No layered WPF popup on unsupported virtual GPUs. A native GDI
-        # gradient keeps the 7px draggable rail visible, never opaque white.
-        if($OwnerGui -and $null -eq $gpuDivider -and
-           $sender.ClientSize.Width -gt 2 -and $sender.ClientSize.Height -gt 3){
-            $w=[int]$sender.ClientSize.Width
-            $h=[int]$sender.ClientSize.Height
-            $softRect=[Drawing.Rectangle]::new(0,1,$w,[Math]::Max(1,$h-2))
-            $lineRect=[Drawing.Rectangle]::new(0,[Math]::Max(1,[int][Math]::Floor($h/2)-1),$w,2)
-            $soft=[Drawing.Drawing2D.LinearGradientBrush]::new(
-                $softRect,[Drawing.Color]::FromArgb(55,217,199,122),
-                [Drawing.Color]::FromArgb(55,123,95,162),
-                [Drawing.Drawing2D.LinearGradientMode]::Horizontal)
-            $bright=[Drawing.Drawing2D.LinearGradientBrush]::new(
-                $lineRect,[Drawing.Color]::FromArgb(255,217,199,122),
-                [Drawing.Color]::FromArgb(255,123,95,162),
-                [Drawing.Drawing2D.LinearGradientMode]::Horizontal)
-            try {
-                $e.Graphics.FillRectangle($soft,$softRect)
-                $e.Graphics.FillRectangle($bright,$lineRect)
-            }finally{$bright.Dispose();$soft.Dispose()}
-        }
     } finally {
         $pen.Dispose()
     }
@@ -5118,6 +5140,16 @@ if ($gpuDividerAvailable) {
     }
 }
 
+# Software-only glass tube uses the classic 7px drag row.
+if($OwnerGui -and $null -eq $gpuDivider){
+    $script:softwareDividerRecovery=New-Object Windows.Forms.Timer
+    $script:softwareDividerRecovery.Interval=2760
+    $script:softwareDividerRecovery.Add_Tick({
+        $script:softwareDividerRecovery.Stop()
+        Set-RdcSoftwareDividerVisual $script:softwareDividerBase
+    })
+    $form.Add_FormClosed({$script:softwareDividerRecovery.Stop();$script:softwareDividerRecovery.Dispose()})
+}
 # During splitter drag, show a lightweight bitmap preview of both panes.
 # Real RichEdit controls keep stable geometry until MouseUp.
 $dividerDragPreview = New-Object RdcDividerDragPreview
@@ -5305,7 +5337,7 @@ function Set-ActivityPaneHeight([double]$requestedHeight) {
 }
 function Get-DividerPreviewY([double]$paneHeight) {
     $clamped = Get-ClampedActivityPaneHeight $paneHeight
-    return $contentHost.ClientSize.Height - [int][Math]::Round($clamped) - 7
+    return $contentHost.ClientSize.Height - [int][Math]::Round($clamped) - [int]$headerHost.RowStyles[1].Height
 }
 function Position-DividerDragPreview([double]$paneHeight) {
     $origin = $form.PointToClient($contentHost.PointToScreen((New-Object Drawing.Point(0,0))))
@@ -5401,6 +5433,9 @@ $headerDivider.Add_MouseDown({
         try { $gpuDivider.SetInteractiveMove($true) } catch {}
 
         Position-DividerDragPreview $script:dividerPendingHeight
+        $dividerDragPreview.RailHeight=[int]$headerHost.RowStyles[1].Height
+        $dividerDragPreview.SoftwareDivider=[bool]($OwnerGui -and !$gpuDivider)
+        $dividerDragPreview.SoftwareDividerColor=$script:softwareDividerColor
         $dividerDragPreview.BeginPreview(
             $headerTextHost,
             $log,
@@ -5643,6 +5678,25 @@ function Limit-UiEvent([string]$text) {
     $note = $nl + '… [полный вывод — в журнале]'
     $headLen = [Math]::Max(0,$uiEventMaxChars - $note.Length)
     return $clean.Substring(0,$headLen) + $note
+}
+function Set-RdcSoftwareDividerVisual([string]$semantic,[bool]$recovered=$false) {
+    if(-not $OwnerGui -or $gpuDivider -or -not $script:softwareDividerRecovery){return}
+    $script:softwareDividerBase=$semantic
+    if($semantic -in @('fault','warning','offline')){$script:softwareDividerRecovery.Stop()}
+    elseif($recovered){$script:softwareDividerRecovery.Stop();$script:softwareDividerRecovery.Start()}
+    $color=if($script:softwareDividerRecovery.Enabled){[Drawing.Color]::FromArgb(46,235,89)}
+    else{switch($semantic){
+        'fault' {[Drawing.Color]::FromArgb(217,130,130)}
+        'warning' {[Drawing.Color]::FromArgb(217,199,122)}
+        'working' {[Drawing.Color]::FromArgb(123,95,162)}
+        'idle' {[Drawing.Color]::FromArgb(83,69,110)}
+        default {[Drawing.Color]::FromArgb(112,115,120)}
+    }}
+    if($script:softwareDividerColor.ToArgb() -ne $color.ToArgb()){
+        $script:softwareDividerColor=$color
+        $headerDivider.Invalidate()
+        if($dividerDragPreview.Visible){$dividerDragPreview.SoftwareDividerColor=$color;$dividerDragPreview.Invalidate()}
+    }
 }
 function Set-DividerWorkState([bool]$working) {
     if ($gpuDivider -and -not $gpuDivider.IsDisposed) {

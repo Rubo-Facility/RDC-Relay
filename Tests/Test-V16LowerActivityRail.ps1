@@ -127,6 +127,35 @@ try{
   Check ($painted.GetPixel($x,$bottomY-7).ToArgb() -eq $trackGray -and
    $painted.GetPixel($x,7).ToArgb() -eq $arrowGray) 'during divider transition bottom arrow stays track-gray and upper arrow stays native lighter gray'
  }finally{$painted.Dispose()}
+ # The software rail must be drawn independently of the ruler's fade.
+ $preview.SoftwareDivider=$true
+ $preview.SoftwareDividerColor=[Drawing.Color]::FromArgb(217,130,130)
+ $opacity=[RdcDividerDragPreview].GetField('rulerOpacity',[Reflection.BindingFlags]'Instance,NonPublic')
+ $reference=New-Object Drawing.Bitmap($preview.Width,7)
+ $g=[Drawing.Graphics]::FromImage($reference)
+ try{
+  $g.Clear([Drawing.Color]::FromArgb(18,20,23))
+  [RdcSoftwareDivider]::Paint($g,[Drawing.Rectangle]::new(0,0,$preview.Width,7),$preview.SoftwareDividerColor,$false)
+ }finally{$g.Dispose()}
+ try{
+  foreach($y in @(60,100,130)){
+   $preview.UpdateDivider($y)
+   foreach($fade in @(0.0,0.5,1.0)){
+    $opacity.SetValue($preview,[single]$fade)
+    $frame=Paint-Rail $preview
+    try{
+     $same=$true
+     foreach($x in @(0,([int]($preview.Width/2)),($preview.Width-1))){
+      foreach($dy in @(0,2,4,6)){
+       if($frame.GetPixel($x,$y+$dy).ToArgb() -ne $reference.GetPixel($x,$dy).ToArgb()){$same=$false}
+      }
+     }
+     Check $same ('software rail remains identical at drag Y='+$y+' opacity='+$fade)
+    }finally{$frame.Dispose()}
+   }
+  }
+ }finally{$reference.Dispose()}
+ $preview.SoftwareDivider=$false
  $lower.DecorativeFullTrack=$false
  $preview.CaptureFinalScrollbars($upper,$lower)
  Check (-not [bool]$field.GetValue($preview) -and

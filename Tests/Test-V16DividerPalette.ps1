@@ -30,16 +30,22 @@ foreach($name in $names){
  if($old -cne $new){Write-Output ("DIFF_LEN="+$old.Length+","+$new.Length);for($i=0;$i -lt [Math]::Min($old.Length,$new.Length);$i++){if($old[$i] -cne $new[$i]){Write-Output ("FIRST_DIFF="+$i+" BASE="+[int]$old[$i]+" NEW="+[int]$new[$i]);break}}}
  Check ($old -ceq $new) ($name+' changes restricted to warning/danger palette; recovery and working math exact')
 }
+# Compare GPU and upper capsule against the accepted palette revision.
+# Software fallback and its drag preview are now deliberately separate.
 $path='Source/remote-window.ps1'
-$old=ReadBaseline $path
 $new=(ReadSource $path).TrimEnd()
-foreach($pair in @(
- @('FromRgb(255,199,41)','FromRgb(217,199,122)'),
- @('FromRgb(242,36,51)','FromRgb(217,130,130)'),
- @('FromArgb(55,255,199,41)','FromArgb(55,217,199,122)'),
- @('FromArgb(255,255,199,41)','FromArgb(255,217,199,122)')
-)){Check ([regex]::Matches($old,[regex]::Escape($pair[0])).Count -eq 1) ('rail anchor '+$pair[0]);$old=$old.Replace($pair[0],$pair[1])}
-Check ($old -ceq $new) 'only rail/fallback palette changed; capsule, timing and motion unchanged'
+[Console]::OutputEncoding=New-Object Text.UTF8Encoding($false)
+$accepted=(@(git -C $root show e232b1edb958b643b76aeba7db010034ce0a2917:Source/remote-window.ps1) -join [char]10).TrimEnd()
+if($LASTEXITCODE){throw 'PALETTE_REVISION_READ'}
+foreach($type in @('public class RdcStatusIndicator : Control {','class RdcGpuDividerHost')){
+ $a=$accepted.IndexOf($type,[StringComparison]::Ordinal)
+ $b=$new.IndexOf($type,[StringComparison]::Ordinal)
+ if($a -lt 0 -or $b -lt 0){throw ('TYPE_ANCHOR '+$type)}
+ $ae=$accepted.IndexOf([char]10+'}', $a)+2
+ $be=$new.IndexOf([char]10+'}', $b)+2
+ Check ($ae -gt $a -and $be -gt $b -and $accepted.Substring($a,$ae-$a) -ceq $new.Substring($b,$be-$b)) ('unchanged accepted '+$type)
+}
+Check ($new.Contains('FromRgb(217,199,122)') -and $new.Contains('FromRgb(217,130,130)')) 'GPU rail palette remains accepted'
 $tokens=$null;$errors=$null
 [void][Management.Automation.Language.Parser]::ParseInput($new,[ref]$tokens,[ref]$errors)
 Check ($errors.Count -eq 0) 'GUI script parses'
