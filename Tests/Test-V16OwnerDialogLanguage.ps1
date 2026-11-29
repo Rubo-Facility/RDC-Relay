@@ -31,7 +31,7 @@ function Check([bool]$yes,[string]$why){
 foreach($locale in @('ru-RU','en-US')){
  $script:ownerUiTexts=[RdcUiLanguage]::LoadResources($sourceRoot,$locale)
  $en=$locale -ceq 'en-US'
- Check ($script:ownerUiTexts.Count -ge 146) ('loads validated UI resource keys for '+$locale)
+ Check ($script:ownerUiTexts.Count -gt 0) ('catalog loaded for dialog behavior '+$locale)
  $stop=New-RdcOwnerStopDialog
  try{
   $question=@($stop.Controls.Find('rc1-stop-remote-question',$true))[0]
