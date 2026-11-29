@@ -1958,7 +1958,7 @@ void RefreshTrayMenu(){
       accountSwitchFaultLatched||!String.IsNullOrEmpty(managedAuthFailure)||!guiAuthenticated||guiState!="CONNECTED"||reopenAfterModeChange)return false;
    if(!RdcOwnerAutoConnectPreference.Enabled(RdcOwnerAutoConnectPreference.CurrentPath)){autoStartPending=false;return false;}
    if(managedProcess!=null&&managedProcess.Running){autoStartPending=false;return true;}
-   try{StartManagedRemote();autoStartPending=false;return true;}
+   try{StartManagedRemoteCore(true);autoStartPending=false;return true;}
    catch(Exception problem){
     string code=problem.Message??"";
     bool external=(code=="RC1_EXISTING_REMOTE_ADOPTED_NO_DUPLICATE"||
@@ -2104,7 +2104,8 @@ void RefreshTrayMenu(){
  static bool AnotherDesktopCommanderRemote(){
   return ScanExternalRemote()==ExternalRemotePresence.Present;
  }
- void StartManagedRemote(){
+ void StartManagedRemote(){StartManagedRemoteCore(managedRecoveryLaunch);}
+ void StartManagedRemoteCore(bool automatic){
   if(!managedMode||observedMode||exitRequested||WindowsEnding||accountLogoutProcess!=null)
    throw new InvalidOperationException("RC1_NOT_MANAGED");
   if(managedProcess!=null && managedProcess.Running)
@@ -2112,7 +2113,7 @@ void RefreshTrayMenu(){
   if(!managedRecoveryLaunch)CancelManagedRecovery();
   if(AnotherLegacyShell())
    throw new InvalidOperationException("RC1_LEGACY_GUI_STILL_ACTIVE");
-  if(managedRecoveryLaunch)RequireAutomaticRemoteAbsence(ScanExternalRemote());
+  if(automatic)RequireAutomaticRemoteAbsence(ScanExternalRemote());
   else if(AnotherDesktopCommanderRemote())
    throw new InvalidOperationException("RC1_EXISTING_REMOTE_ADOPTED_NO_DUPLICATE");
   string logRoot=Path.Combine(Path.GetDirectoryName(Path.GetDirectoryName(stateRoot)),"Logs");
@@ -2147,7 +2148,7 @@ void RefreshTrayMenu(){
    throw;
   }
   // Recheck after prerequisite observation, immediately before the guarded spawn.
-  if(managedRecoveryLaunch)RequireAutomaticRemoteAbsence(ScanExternalRemote());
+  if(automatic)RequireAutomaticRemoteAbsence(ScanExternalRemote());
   StartManagedCaptureWithDiagnostics(npx,logRoot,observations.ToArray());
  }
  // The production caller has already verified the no-external-Remote gate.

@@ -32,6 +32,9 @@ try{
  $gui=[IO.File]::ReadAllText((Join-Path $r 'Source\rc1-owner-gui.ps1'))
  Check ($hostSource.Contains('if(!RdcOwnerAutoConnectPreference.Enabled(RdcOwnerAutoConnectPreference.CurrentPath)){autoStartPending=false;return false;}') -and
   $hostSource.Contains('!guiAuthenticated||guiState!="CONNECTED"')) 'automatic launch still requires preference and authenticated GUI'
+ Check ($hostSource.Contains('try{StartManagedRemoteCore(true);autoStartPending=false;return true;}') -and
+  $hostSource.Contains('void StartManagedRemote(){StartManagedRemoteCore(managedRecoveryLaunch);}') -and
+  [regex]::Matches($hostSource,[regex]::Escape('if(automatic)RequireAutomaticRemoteAbsence(ScanExternalRemote());')).Count -eq 2) 'initial automatic launch and crash restart share fail-closed external presence gate before and after prerequisites'
  Check ($hostSource.Contains('if(!enabled)autoStartPending=false;') -and $gui.Contains('[RdcOwnerAutoConnectPreference]::Set([RdcOwnerAutoConnectPreference]::CurrentPath')) 'tray and GUI share preference without stopping Remote'
  foreach($lang in @('ru-RU','en-US')){
   $catalog=[RdcUiLanguage]::LoadResources((Join-Path $r 'Source'),$lang)
