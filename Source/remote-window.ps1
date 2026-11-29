@@ -7720,9 +7720,9 @@ function New-RdcOwnerHelpDialog([string]$content,[string]$copyReport='',$diagnos
         $body.Dispose()
         $body=New-Object Windows.Forms.TableLayoutPanel
         $body.Name='rc1-help-diagnostics'
-        $body.Dock=[Windows.Forms.DockStyle]::None
+        $body.Dock=[Windows.Forms.DockStyle]::Fill
         $body.Margin=[Windows.Forms.Padding]::new(0)
-        $body.Padding=[Windows.Forms.Padding]::new(24,0,24,0)
+        $body.Padding=[Windows.Forms.Padding]::new(24,10,24,10)
         $body.ColumnCount=2
         $body.RowCount=$diagnosticRows.Count
         $body.AutoScroll=$false
@@ -7755,37 +7755,10 @@ function New-RdcOwnerHelpDialog([string]$content,[string]$copyReport='',$diagnos
             [void]$body.Controls.Add($label,0,$i)
             [void]$body.Controls.Add($value,1,$i)
         }
-        # Keep one exact row pitch. Absorb all rounding remainder in the
-        # two outer gutters, never inside the first or last text row.
-        $textHost=New-Object Windows.Forms.Panel
-        $textHost.Name='rc1-help-diagnostic-host'
-        $textHost.Dock='Fill';$textHost.Margin=[Windows.Forms.Padding]::new(0)
-        $textHost.BackColor=$body.BackColor
-        $textHost.AutoScroll=$true
-        [void]$textHost.Controls.Add($body)
-        $fitRows={
-            param($sender,$e)
-            $grid=$sender.Controls['rc1-help-diagnostics']
-            if(!$grid -or $grid.RowCount -le 0){return}
-            $count=$grid.RowCount
-            $gutter=[Math]::Max(8,[int][Math]::Round($grid.Font.Height*10.0/18.0))
-            $available=$sender.ClientSize.Height
-            $pitch=[Math]::Max($grid.Font.Height+4,[int][Math]::Floor(($available-2*$gutter)/[double]$count))
-            $height=$pitch*$count
-            $top=[Math]::Max($gutter,[int][Math]::Floor(($available-$height)/2.0))
-            $grid.SuspendLayout()
-            try{
-                for($r=0;$r -lt $count;$r++){
-                    if($grid.RowStyles[$r].Height -ne $pitch){$grid.RowStyles[$r].Height=$pitch}
-                }
-                $grid.SetBounds(0,$top,$sender.ClientSize.Width,$height)
-            }finally{$grid.ResumeLayout($true)}
-            $sender.AutoScrollMinSize=[Drawing.Size]::new(0,$height+2*$gutter)
-        }
-        $textHost.Add_SizeChanged($fitRows)
-        $textHost.Add_FontChanged($fitRows)
-        $textHost.Add_HandleCreated($fitRows)
-        & $fitRows $textHost ([EventArgs]::Empty)
+        # Content determines the fixed dialog height. Neither the grid nor
+        # its parent may scroll, including during initial WinForms autoscale.
+        $body.GrowStyle=[Windows.Forms.TableLayoutPanelGrowStyle]::FixedSize
+        $body.AutoSize=$false
     }
     if($diagnosticRows){
         $frame=New-Object Windows.Forms.TableLayoutPanel
@@ -7801,7 +7774,7 @@ function New-RdcOwnerHelpDialog([string]$content,[string]$copyReport='',$diagnos
             $rail.BackColor=if([Windows.Forms.SystemInformation]::HighContrast){[Drawing.SystemColors]::WindowText}else{[Drawing.Color]::FromArgb(123,95,162)}
             [void]$frame.Controls.Add($rail,0,$i)
         }
-        [void]$frame.Controls.Add($textHost,0,1)
+        [void]$frame.Controls.Add($body,0,1)
         [void]$layout.Controls.Add($frame,0,1)
     }else{[void]$layout.Controls.Add($body,0,1)}
 
@@ -7890,7 +7863,59 @@ function New-RdcOwnerHelpDialog([string]$content,[string]$copyReport='',$diagnos
     # 600x325 Account Switch dialog. Measure the actual wrapped text instead
     # of estimating by character count. Long help scrolls, never clips.
     if($diagnosticRows){
-        $neededHeight=$layout.Padding.Top+44+26*$diagnosticRows.Count+22+52+$layout.Padding.Bottom
+        # Use actual font metrics and already-scaled chrome, not the available
+        # client height. Refit after native handle creation and DPI autoscaling.
+        $fitDiagnosticContent={
+            param($sender,$e)
+            $outer=$sender.Controls['rc1-help-layout']
+            if(!$outer){return}
+            $middle=$outer.Controls['rc1-help-diagnostic-frame']
+            if(!$middle){return}
+            $grid=$middle.Controls['rc1-help-diagnostics']
+            if(!$grid -or $grid.RowCount -le 0){return}
+            $pitch=[Math]::Max($grid.Font.Height+4,[int][Math]::Round($grid.Font.Height*26.0/18.0))
+            $gutter=[Math]::Max(8,[int][Math]::Round($grid.Font.Height*10.0/18.0))
+            $contentHeight=$grid.RowCount*$pitch+2*$gutter
+            $rail=[Math]::Max(1,[int][Math]::Round($grid.Font.Height/18.0))
+            $head=[int][Math]::Ceiling($outer.RowStyles[0].Height)
+            $foot=[int][Math]::Ceiling($outer.RowStyles[2].Height)
+            $targetHeight=$outer.Padding.Vertical+$head+$foot+$contentHeight+2*$rail
+            $sender.SuspendLayout();$outer.SuspendLayout();$middle.SuspendLayout();$grid.SuspendLayout()
+            try{
+                $grid.Padding=[Windows.Forms.Padding]::new($grid.Padding.Left,$gutter,$grid.Padding.Right,$gutter)
+                foreach($style in $grid.RowStyles){$style.SizeType='Absolute';$style.Height=$pitch}
+                $middle.RowStyles[0].Height=$rail
+                $middle.RowStyles[2].Height=$rail
+                $middle.RowStyles[1].SizeType='Absolute'
+                $middle.RowStyles[1].Height=$contentHeight
+                $outer.RowStyles[1].SizeType='Absolute'
+                $outer.RowStyles[1].Height=$contentHeight+2*$rail
+                if($sender.ClientSize.Height -ne $targetHeight){
+                    $sender.ClientSize=[Drawing.Size]::new($sender.ClientSize.Width,$targetHeight)
+                }
+            }finally{
+                $grid.ResumeLayout($true);$middle.ResumeLayout($true);$outer.ResumeLayout($true);$sender.ResumeLayout($true)
+            }
+        }
+        $dialog.Add_Load($fitDiagnosticContent)
+        $dialog.Add_Shown($fitDiagnosticContent)
+        $dialog.Add_FontChanged($fitDiagnosticContent)
+        if($dialog.GetType().GetEvent('DpiChanged')){
+            # DpiChanged fires during framework autoscaling. Refit afterwards.
+            $dialog.Add_DpiChanged({
+                param($sender,$e)
+                if(!$sender.IsDisposed -and $sender.IsHandleCreated){
+                    [void]$sender.BeginInvoke([Action]{
+                        if($script:ownerAboutContext -and !$script:ownerAboutContext.Dialog.IsDisposed){
+                            $d=$script:ownerAboutContext.Dialog
+                            $d.Tag.Invoke($d,[EventArgs]::Empty)
+                        }
+                    })
+                }
+            })
+        }
+        $dialog.Tag=$fitDiagnosticContent
+        & $fitDiagnosticContent $dialog ([EventArgs]::Empty)
     }else{
     $measureWidth=[Math]::Max(320,$dialog.ClientSize.Width-80)
     $textFlags=([Windows.Forms.TextFormatFlags]::WordBreak -bor
@@ -7900,11 +7925,10 @@ function New-RdcOwnerHelpDialog([string]$content,[string]$copyReport='',$diagnos
         [string]$body.Text,$body.Font,
         [Drawing.Size]::new($measureWidth,10000),$textFlags)
     $neededHeight=$layout.Padding.Top+44+$measured.Height+20+52+$layout.Padding.Bottom
-    }
-    $maxHelpHeight=if($hasReport){460}else{325}
     $dialog.ClientSize=[Drawing.Size]::new(
         $dialog.ClientSize.Width,
-        [Math]::Max(220,[Math]::Min($maxHelpHeight,$neededHeight)))
+        [Math]::Max(220,[Math]::Min(325,$neededHeight)))
+    }
     $dialog.AcceptButton=$close
     $dialog.CancelButton=$close
     $dialog.ActiveControl=$close
