@@ -51,10 +51,10 @@ Check ($raw.Contains('$headerDisplay=Remove-Rc1OwnerWordmarkArt $headerDisplay')
 # removal is confined to leading artwork and never consumes following text.
 foreach($nl in @([string][char]10,([string][char]13+[char]10))){
  $tail=@('Remote Connection','- Device Name: Fixture','Status: Online','ordinary text')
- $input=($art+$nl)*6+($tail -join $nl)
- $before=$input
- $out=Remove-Rc1OwnerWordmarkArt $input
- Check ($out -ceq ($tail -join [Environment]::NewLine) -and $input -ceq $before) ('render copy retains all following lines newline length='+$nl.Length)
+ $headerInput=($art+$nl)*6+($tail -join $nl)
+ $before=$headerInput
+ $out=Remove-Rc1OwnerWordmarkArt $headerInput
+ Check ($out -ceq ($tail -join [Environment]::NewLine) -and $headerInput -ceq $before) ('render copy retains all following lines newline length='+$nl.Length)
  $mixed=$art+$nl+'ordinary status'+$nl+$art+$nl+'Device ready:'
  Check ((Remove-Rc1OwnerWordmarkArt $mixed) -ceq (@('ordinary status',$art,'Device ready:') -join [Environment]::NewLine)) ('non-art row ends leading-art removal newline length='+$nl.Length)
  $nonLeading='ordinary status'+$nl+$art
