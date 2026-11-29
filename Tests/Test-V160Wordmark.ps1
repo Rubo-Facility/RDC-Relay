@@ -47,4 +47,17 @@ Check ((Remove-Rc1OwnerWordmarkArt $sample) -ceq ('Remote Connection'+[Environme
 Check ((Remove-Rc1OwnerWordmarkArt 'ordinary status') -ceq 'ordinary status') 'ordinary text unchanged'
 Check ((Remove-Rc1OwnerWordmarkArt $art) -ceq '') 'partial art suppressed'
 Check ($raw.Contains('$headerDisplay=Remove-Rc1OwnerWordmarkArt $headerDisplay') -and $raw.Contains("if (-not "+'$OwnerGui'+" -and "+'$headerDisplay'+" -like '*Remote Connection*')")) 'Owner path no longer paints text logo'
+# Current bitmap path replaces the retired textual inset. Verify that the
+# removal is confined to leading artwork and never consumes following text.
+foreach($nl in @([string][char]10,([string][char]13+[char]10))){
+ $tail=@('Remote Connection','- Device Name: Fixture','Status: Online','ordinary text')
+ $input=($art+$nl)*6+($tail -join $nl)
+ $before=$input
+ $out=Remove-Rc1OwnerWordmarkArt $input
+ Check ($out -ceq ($tail -join [Environment]::NewLine) -and $input -ceq $before) ('render copy retains all following lines newline length='+$nl.Length)
+ $mixed=$art+$nl+'ordinary status'+$nl+$art+$nl+'Device ready:'
+ Check ((Remove-Rc1OwnerWordmarkArt $mixed) -ceq (@('ordinary status',$art,'Device ready:') -join [Environment]::NewLine)) ('non-art row ends leading-art removal newline length='+$nl.Length)
+ $nonLeading='ordinary status'+$nl+$art
+ Check ((Remove-Rc1OwnerWordmarkArt $nonLeading) -ceq $nonLeading) ('non-leading art not removed newline length='+$nl.Length)
+}
 'RDC_WORDMARK_PASS='+$pass
