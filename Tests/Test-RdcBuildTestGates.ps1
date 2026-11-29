@@ -67,6 +67,7 @@ switch($scenario){
  'duplicate'{$report.Suites[-1].Suite=$report.Suites[0].Suite}
  'wronghead'{$report.Head='0'*40}
  'wrongrunner'{$report.RunnerSha256='A'*64}
+ 'unprotected'{$report.RetentionProtected=$false}
  'badartifact'{$report.ArtifactIdentity.SetupSha256='A'*64}
  'falsequalified'{$report.ReleaseQualified=$true}
  'wrongexit'{$code=0}
@@ -102,7 +103,7 @@ exit $code
  foreach($case in @(
   @('malformed','RDC_BUILD_GATE_REPORT_INVALID'),@('failed','RDC_BUILD_GATE_NOT_PASSED'),
   @('incomplete','RDC_BUILD_GATE_NOT_PASSED'),@('duplicate','RDC_BUILD_GATE_SUITE_INVALID'),
-  @('wronghead','RDC_BUILD_GATE_IDENTITY'),@('wrongrunner','RDC_BUILD_GATE_IDENTITY'),
+  @('wronghead','RDC_BUILD_GATE_IDENTITY'),@('wrongrunner','RDC_BUILD_GATE_IDENTITY'),@('unprotected','RDC_BUILD_GATE_IDENTITY'),
   @('missingreport','RDC_BUILD_GATE_REPORT_MISSING'),@('mismatchreport','RDC_BUILD_GATE_REPORT_MISMATCH')
  )){
   $env:RDC_BUILD_GATE_FIXTURE_SCENARIO=$case[0]
