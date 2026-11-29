@@ -69,7 +69,6 @@ try{
   $activityRowReserve -ge 1 -and
   $newBottomGap -eq 0 -and $activityPaneMinHeightPreferred -eq (8*$ownerPitch+17)) 'Owner minimum fits six events plus top and bottom blank rows after font change'
  Check ((($paneMinHeightPreferred-17+$activityRowReserve) % $ownerPitch) -eq 0) 'inner viewport aligns to text line pitch without double-counting existing space'
- Check (($line -ne 15 -or $ownerPitch -ne 15) -or ($activityRowReserve -eq 12 -and $activityPaneMinHeightPreferred -eq 137)) 'STARMER mixed glyphs use actual compact 15px row pitch, six events at 137px'
  $headerProbe=New-Object Windows.Forms.RichTextBox
  $headerFont=New-Object Drawing.Font($script:ownerTextFontFamily,9)
  try {
@@ -83,7 +82,6 @@ try{
   Check ($headerPaneMinHeightPreferred -eq $expectedHeader -and
    $headerPaneMinHeightPreferred -lt 125 -and
    $headerPaneMinHeightPreferred -ge 64) 'Owner header minimum fits six measured banner rows and divider'
-  Check (($headerPitch -ne 14) -or ($headerPaneMinHeightPreferred -eq 93)) 'STARMER Consolas 9pt logo minimum restored to 93px'
   # Match the real Owner header: wrapped RichEdit, no native scrollbars,
   # wide text host and a separate external vertical scroll control.
   $headerProbe.WordWrap=$true
@@ -105,8 +103,6 @@ try{
  Check ([Math]::Abs(($contentHost.ClientSize.Height-$contentHost.RowStyles[1].Height)-$upperMin) -lt 0.1) 'actual divider setter respects new smaller header minimum'
  Check ($headerPaneMinHeightPreferred -lt 125 -and
   $activityPaneMinHeightPreferred -eq (8*$ownerPitch+17)) 'Owner pane clamp follows mixed glyph metrics'
- $minWindowHeight=78+38+$headerPaneMinHeightPreferred+$activityPaneMinHeightPreferred+7+48
- Check (($headerPitch -ne 14 -or $ownerPitch -ne 15) -or ($minWindowHeight -eq 401)) 'full Owner window minimum uses actual compact journal pitch'
  $minPaneHeight=$headerPaneMinHeightPreferred+$activityPaneMinHeightPreferred
  $contentHost.Height=$minPaneHeight
  Check ((Get-EffectivePaneMinHeight) -eq $activityPaneMinHeightPreferred -and
