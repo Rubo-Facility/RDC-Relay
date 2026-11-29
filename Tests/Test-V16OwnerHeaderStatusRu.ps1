@@ -94,6 +94,9 @@ Check ($busyFaultEn.Detail -ceq 'Channel unavailable') 'actual fault retains pri
 $expiredEn=Get-Rc1OwnerConnectionText 'Fault' 'Remote session expired' $false 'working'
 $timeoutEn=Get-Rc1OwnerConnectionText 'Fault' 'Remote authorization timed out' $false
 Check ($expiredEn.Name -ceq 'Session expired' -and $expiredEn.Detail -ceq 'Reconnect or start Remote' -and $timeoutEn.Name -ceq 'Authorization timed out') 'terminal auth feedback distinct from network errors and stale activity'
+$recover=Get-Rc1OwnerConnectionText 'Reconnecting' 'Automatic recovery attempt 3 of 5 pending' $false
+$exhaust=Get-Rc1OwnerConnectionText 'Fault' 'Automatic recovery exhausted; start Remote manually' $false
+Check ($recover.Name -ceq 'Reconnecting' -and $recover.Detail -ceq 'Attempt 3 of 5' -and $exhaust.Detail -ceq 'Attempts exhausted. Start Remote') 'recovery attempt and exhaustion have bounded localized feedback'
 $authEn=Get-Rc1OwnerConnectionText 'AuthPending' 'Authentication pending' $false
 Check ($authEn.Name -ceq 'Connecting' -and $authEn.Detail -ceq 'Awaiting confirmation') 'authorization is a connecting substate in English'
 foreach($reason in @('RC1 Host ready to start pinned Remote','Host-owned Remote stopped','Unknown idle reason')){

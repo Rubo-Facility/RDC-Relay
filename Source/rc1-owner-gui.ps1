@@ -80,7 +80,12 @@ function Format-Rc1JournalLine([long]$number,[string]$message) {
  if($text -cmatch '\ARemote tool started: ([a-z][a-z0-9_]{1,39})\z'){
   return $gutter+'🔧 '+(Get-Rc1ToolAction ([string]$Matches[1]))+' → '+$unknown
  }
+ if($text -cmatch '\AAutomatic recovery attempt ([1-5]) of 5 pending\z'){
+  return $gutter+(Get-Rc1JournalUiText 'owner.recovery.pending' 'Попытка {attempt} из 5').Replace('{attempt}',[string]$Matches[1])
+ }
  switch -CaseSensitive ($text) {
+  'Automatic recovery exhausted; start Remote manually' {return $gutter+(Get-Rc1JournalUiText 'owner.recovery.exhausted' 'Попытки исчерпаны. Запустите Remote')}
+  'Automatic recovery blocked; start Remote manually' {return $gutter+(Get-Rc1JournalUiText 'owner.recovery.blocked' 'Восстановление остановлено. Запустите Remote')}
   'Remote tool started' {return $gutter+'🔧 '+(Get-Rc1JournalUiText 'journal.tool.operation' 'Операция')+' → '+$unknown}
   'Remote tool completed' {return $gutter+'✅ '+(Get-Rc1JournalUiText 'journal.tool.operation' 'Операция')+' → '+$unknown}
   'Remote tool failed' {return $gutter+'❌ '+(Get-Rc1JournalUiText 'journal.tool.operation' 'Операция')+' → '+$unknown}
@@ -234,6 +239,12 @@ function Get-Rc1OwnerCompletionKind([string]$value) {
 }
 function Get-Rc1OwnerConnectionText([string]$state,[string]$detail,[bool]$observed,[string]$activity='idle',[string]$completion='unknown') {
  # Presentation only: Host retains its technical state and permissions.
+ if(-not $observed -and $state -ceq 'Reconnecting' -and $detail -cmatch '\AAutomatic recovery attempt ([1-5]) of 5 pending\z'){
+  return @{Name=(Get-RdcOwnerUiText 'owner.connection.name.reconnecting' 'Восстановление');Detail=(Get-RdcOwnerUiText 'owner.recovery.pending' 'Попытка {attempt} из 5').Replace('{attempt}',[string]$Matches[1])}
+ }
+ if(-not $observed -and $state -ceq 'Fault' -and $detail -cin @('Automatic recovery exhausted; start Remote manually','Automatic recovery blocked; start Remote manually')){
+  return @{Name=(Get-RdcOwnerUiText 'owner.connection.name.fault' 'Ошибка связи');Detail=$(if($detail -ceq 'Automatic recovery exhausted; start Remote manually'){Get-RdcOwnerUiText 'owner.recovery.exhausted' 'Попытки исчерпаны. Запустите Remote'}else{Get-RdcOwnerUiText 'owner.recovery.blocked' 'Восстановление остановлено. Запустите Remote'})}
+ }
  if(-not $observed -and $state -ceq 'Fault' -and $detail -cin @('Remote session expired','Remote authorization timed out')){
   $name=if($detail -ceq 'Remote session expired'){Get-RdcOwnerUiText 'owner.connection.name.sessionExpired' 'Сессия истекла'}else{Get-RdcOwnerUiText 'owner.connection.name.authorizationTimeout' 'Время авторизации истекло'}
   return @{Name=$name;Detail=(Get-RdcOwnerUiText 'owner.connection.detail.auth.retry' 'Переподключите или запустите Remote')}
