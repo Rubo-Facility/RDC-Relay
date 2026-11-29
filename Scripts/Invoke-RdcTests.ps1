@@ -1,5 +1,5 @@
-# NEXT-R09 phase 1: explicit, reviewed Fast profile. Development only.
-# Full/Release are deliberately fail-closed until inventory and gates are reviewed.
+# NEXT-R09: reviewed Fast and Full source/isolated-fixture profiles.
+# Release is deliberately fail-closed until exact artifact and OS gates are qualified.
 [CmdletBinding()]
 param([ValidateSet('Fast','Full','Release')][string]$Profile='Fast',
       [ValidateRange(1,90)][int]$MaxSuiteSeconds=90)
@@ -24,21 +24,88 @@ try {
 }
 # Completion marker is a contract, not a count of printed PASS lines.
 # Every entry is fixed in source; no wildcard or arbitrary external scripts.
-$plan=@(
-    @{Name='Test-V16OwnerBoundaryStatic.ps1';Marker='RC1_OWNER_BOUNDARY';Timeout=60},
-    @{Name='Test-V16OwnerRemoteState.ps1';Marker='RC1_OWNER_REMOTE_STATE';Timeout=90},
-    @{Name='Test-V160LatestContract.ps1';Marker='RDC_LATEST_CONTRACT';Timeout=90},
-    @{Name='Test-V16OwnerLiveActivity.ps1';Marker='RC1_LIVE_ACTIVITY';Timeout=90},
-    @{Name='Test-V16OwnerToolJournal.ps1';Marker='RC1_OWNER_TOOL_JOURNAL';Timeout=90}
+$fastPlan=@(
+    @{Name='Test-V16OwnerBoundaryStatic.ps1';Marker='RC1_OWNER_BOUNDARY';Group='Fast';Timeout=60},
+    @{Name='Test-V16OwnerRemoteState.ps1';Marker='RC1_OWNER_REMOTE_STATE';Group='Fast';Timeout=90},
+    @{Name='Test-V160LatestContract.ps1';Marker='RDC_LATEST_CONTRACT';Group='Fast';Timeout=90},
+    @{Name='Test-V16OwnerLiveActivity.ps1';Marker='RC1_LIVE_ACTIVITY';Group='Fast';Timeout=90},
+    @{Name='Test-V16OwnerToolJournal.ps1';Marker='RC1_OWNER_TOOL_JOURNAL';Group='Fast';Timeout=90}
 )
+$fullPlan=@($fastPlan)+@(
+    @{Name='Test-V16ReadyLossFailClosed.ps1';Marker='RC1_READY_LOSS_FAIL_CLOSED';Group='Core';Timeout=30},
+    @{Name='Test-V16R3ObserverBufferedLines.ps1';Marker='RC1_R3_BUFFERED_LINES';Group='Core';Timeout=30},
+    @{Name='Test-V16R3ObserverStreamAfterFailure.ps1';Marker='RC1_R3_PARTIAL_STREAM';Group='Core';Timeout=30},
+    @{Name='Test-V16Utf8StreamIntegrity.ps1';Marker='RC1_UTF8_STREAM';Group='Core';Timeout=30},
+    @{Name='Test-V16RawLogParts.ps1';Marker='RDC_RAW_LOG_PARTS';Group='Core';Timeout=30},
+    @{Name='Test-V16RawLogPumpFailures.ps1';Marker='RDC_LOG_PUMP';Group='Core';Timeout=30},
+    @{Name='Test-V16RawLogSessions.ps1';Marker='RDC_LOG_SESSIONS';Group='Core';Timeout=30},
+    @{Name='Test-V16OwnerGuiRemoteRevision.ps1';Marker='RC1_OWNER_GUI_REVISION';Group='Core';Timeout=30},
+    @{Name='Test-V16OwnerWireContract.ps1';Marker='RDC_OWNER_WIRE_CONTRACT';Group='Ownership';Timeout=30},
+    @{Name='Test-V16TicketRecovery.ps1';Marker='RC1_TICKET_TEST';Group='Ownership';Timeout=30},
+    @{Name='Test-V16OwnerTreeStop.ps1';Marker='RC1_G7_TREE';Group='Ownership';Timeout=30},
+    @{Name='Test-V16OwnerContract.ps1';Marker='V16_OWNER_CONTRACT';Group='Ownership';Timeout=30},
+    @{Name='Test-V16ManagedGuiStartupContract.ps1';Marker='RC1_MANAGED_STARTUP_CONTRACT';Group='Ownership';Timeout=30},
+    @{Name='Test-V16AutoConnectPreference.ps1';Marker='RDC_AUTOCONNECT';Group='Ownership';Timeout=30},
+    @{Name='Test-V16ObservedRemote.ps1';Marker='RC1_OBSERVED_REMOTE';Group='Ownership';Timeout=30},
+    @{Name='Test-V16QuotaOAuthPoll.ps1';Marker='RC1_QUOTA_OAUTH';Group='Ownership';Timeout=30},
+    @{Name='Test-V16NodePrerequisite.ps1';Marker='RDC_NODE_PREREQUISITE';Group='Prerequisites';Timeout=30},
+    @{Name='Test-V161PrerequisiteDiagnostics.ps1';Marker='RDC_V161_PREREQUISITE_DIAGNOSTICS';Group='Prerequisites';Timeout=30},
+    @{Name='Test-V16OwnerRawLog.ps1';Marker='RDC_OWNER_RAW_LOG';Group='Prerequisites';Timeout=30},
+    @{Name='Test-V16ThirdPartyNotices.ps1';Marker='RC1_THIRD_PARTY_NOTICES';Group='Prerequisites';Timeout=30},
+    @{Name='Test-V16OwnerLanguage.ps1';Marker='RC1_OWNER_LANGUAGE';Group='Locale';Timeout=30},
+    @{Name='Test-V16OwnerJournalLanguage.ps1';Marker='RC1_OWNER_JOURNAL_LANGUAGE';Group='Locale';Timeout=30},
+    @{Name='Test-V16OwnerAccountFooterLanguage.ps1';Marker='RC1_OWNER_ACCOUNT_FOOTER';Group='Locale';Timeout=30},
+    @{Name='Test-V16OwnerDialogLanguage.ps1';Marker='RC1_OWNER_DIALOG_LANGUAGE';Group='Locale';Timeout=30},
+    @{Name='Test-V16OwnerHeaderStatusRu.ps1';Marker='RC1_OWNER_HEADER_STATUS';Group='Locale';Timeout=30},
+    @{Name='Test-V16OwnerCompactJournal.ps1';Marker='RC1_COMPACT_JOURNAL';Group='Locale';Timeout=30},
+    @{Name='Test-V16OwnerIdentityHeader.ps1';Marker='RC1_OWNER_IDENTITY';Group='Locale';Timeout=30},
+    @{Name='Test-V16OwnerAdaptiveJournal.ps1';Marker='RC1_ADAPTIVE_JOURNAL';Group='Layout';Timeout=30},
+    @{Name='Test-V16ActivityPaneMinimum.ps1';Marker='RC1_ACTIVITY_MINIMUM';Group='Layout';Timeout=30},
+    @{Name='Test-V16OwnerWindowMinimumContract.ps1';Marker='RC1_OWNER_WINDOW_MINIMUM';Group='Layout';Timeout=30},
+    @{Name='Test-V160ScrollbarCapsule.ps1';Marker='RDC_SCROLLBAR_CAPSULE';Group='Layout';Timeout=30},
+    @{Name='Test-V160HeaderViewport.ps1';Marker='RDC_HEADER_VIEWPORT';Group='Layout';Timeout=30},
+    @{Name='Test-V16DividerPalette.ps1';Marker='RDC_DIVIDER_PALETTE';Group='Layout';Timeout=30},
+    @{Name='Test-V16UpdateNoticeGeometry.ps1';Marker='RDC_UPDATE_NOTICE_GEOMETRY';Group='Layout';Timeout=30},
+    @{Name='Test-V16GpuSoftwareFallback.ps1';Marker='RDC_SOFTWARE_DIVIDER';Group='Layout';Timeout=30},
+    @{Name='Test-V16OwnerStatusCapsule.ps1';Marker='RC1_STATUS_CAPSULE';Group='Rendering';Timeout=30},
+    @{Name='Test-V16FullOriginalStartupHeader.ps1';Marker='FULL_ORIGINAL_HEADER';Group='Rendering';Timeout=30},
+    @{Name='Test-V160Wordmark.ps1';Marker='RDC_WORDMARK';Group='Rendering';Timeout=30},
+    @{Name='Test-V16OwnerEmojiPalette.ps1';Marker='RC1_OWNER_EMOJI_PALETTE';Group='Rendering';Timeout=30},
+    @{Name='Test-V16OwnerEmojiFont.ps1';Marker='RC1_OWNER_EMOJI_FONT';Group='Rendering';Timeout=30},
+    @{Name='Test-V16AccountButtonCentering.ps1';Marker='RC1_ACCOUNT_BUTTON_GROUP_CENTER';Group='Rendering';Timeout=30},
+    @{Name='Test-V16NumericUpdateContract.ps1';Marker='RDC_NUMERIC_UPDATE_CONTRACT';Group='ReleaseSource';Timeout=30},
+    @{Name='Test-RdcSetupIdentity.ps1';Marker='RDC_SETUP_IDENTITY';Group='ReleaseSource';Timeout=30},
+    @{Name='Test-RdcPublicArtifactIntegrity.ps1';Marker='RDC_PUBLIC_ARTIFACT_SELFTEST';Group='ReleaseSource';Timeout=30},
+    @{Name='Test-V16LegacyReleaseBuilderGate.ps1';Marker='RDC_LEGACY_RELEASE_BUILDER_GATE';Group='ReleaseSource';Timeout=30},
+    @{Name='Test-V16FreshIntentRecovery.ps1';Marker='RDC_FRESH_INTENT_RECOVERY';Group='ReleaseSource';Timeout=30}
+)
+$plan=if($Profile -eq 'Full'){$fullPlan}else{$fastPlan}
+$deferred=@(
+ 'ExactPublicSetupAndPortable',
+ 'CompiledInstallerMaintenanceAndRollback',
+ 'IsolatedOSProcessIPCRegistryAndStartup',
+ 'InteractiveDesktopModalFocusAndTray',
+ 'PhysicalGPUAndMixedMonitorDPI',
+ 'RealRemoteTransportSleepResumeAndReboot',
+ 'IndependentReviewAndOwnerReleaseAcceptance'
+)
+# A Full PASS means all required source/isolated-fixture suites in this
+# explicit plan passed. It is not OS, artifact or release qualification.
+$planNames=New-Object 'Collections.Generic.HashSet[string]' ([StringComparer]::OrdinalIgnoreCase)
+$planMarkers=New-Object 'Collections.Generic.HashSet[string]' ([StringComparer]::Ordinal)
+foreach($entry in $plan){
+ if($entry.Name -cnotmatch '\ATest-[A-Za-z0-9_-]+\.ps1\z' -or $entry.Marker -cnotmatch '\A[A-Z0-9_]+\z' -or
+    !$planNames.Add($entry.Name) -or !$planMarkers.Add($entry.Marker)){throw 'INVALID_OR_DUPLICATE_PLAN_ENTRY'}
+}
+
 function Add-Result($name,$status,$reason,$exitCode,$seconds,$checks){
     $results.Add([pscustomobject]@{
-        Suite=$name;Status=$status;Reason=$reason;ExitCode=$exitCode
+        Suite=$name;Group=$(if($suite -and $suite.Name -ceq $name){$suite.Group}else{'Runner'});Status=$status;Reason=$reason;ExitCode=$exitCode
         Seconds=[Math]::Round($seconds,2);Checks=$checks
     })
 }
 $halt=$false
-if($Profile -ne 'Fast'){
+if($Profile -eq 'Release'){
     Add-Result $Profile 'NOT CHECKED' 'PROFILE_NOT_QUALIFIED' $null 0 $null
 } elseif($head -eq 'UNKNOWN'){
     Add-Result 'SourceIdentity' 'NOT CHECKED' 'GIT_IDENTITY_UNAVAILABLE' $null 0 $null
@@ -140,7 +207,9 @@ $failed=@($results|Where-Object Status -eq 'FAIL').Count
 $unchecked=@($results|Where-Object Status -eq 'NOT CHECKED').Count
 $overall=if($failed){'FAIL'}elseif($unchecked -or $passed -ne $plan.Count){'NOT CHECKED'}else{'PASS'}
 $summary=[pscustomobject]@{
-    Schema=1;RunId=$runId;Profile=$Profile;Head=$head;Dirty=$dirty
+    Schema=2;RunId=$runId;Profile=$Profile;Head=$head;Dirty=$dirty
+    Scope='SOURCE_AND_ISOLATED_FIXTURES';PlannedSuites=$plan.Count
+    DeferredReleaseGates=@($deferred|ForEach-Object{[pscustomobject]@{Gate=$_;Status='NOT CHECKED'}})
     RunnerSha256=(Get-FileHash -LiteralPath $PSCommandPath -Algorithm SHA256).Hash
     MaxSuiteSeconds=$MaxSuiteSeconds
     Overall=$overall;ReleaseQualified=$false
