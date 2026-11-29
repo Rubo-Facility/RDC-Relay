@@ -827,7 +827,7 @@ function Start-RdcOwnerGui {
        Render-CompactLog
       }
      }
-     $script:ownerDiagnosticSnapshot=New-RdcOwnerDiagnosticSnapshot $remoteSnapshot ([string]$snapshot.remoteMode) ([DateTime]::UtcNow)
+     $script:ownerDiagnosticSnapshot=New-RdcOwnerDiagnosticSnapshot $remoteSnapshot ([string]$snapshot.remoteMode) ([DateTime]::UtcNow) ([string]$snapshot.remoteStartupHeader)
      $script:ownerNextVerb='GET_EVENTS'
       # Show the exact existing About+Journal dialog after a verified
       # Host tray request. The sequence blocks repeats from every poll.

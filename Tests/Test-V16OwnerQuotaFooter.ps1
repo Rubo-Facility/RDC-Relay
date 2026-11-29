@@ -76,7 +76,7 @@ Check ($layout.Contains('$script:ownerVersionIntroTimer.Interval=25') -and
  $layout.Contains('$hintVersion.ForeColor=$accountInfo.ForeColor')) 'version matches owner footer typography, color and adjusted baseline, including fade completion'
  Check ($layout.Contains("+'PID Remote: '+"+'$helpPid') -and
  $layout.Contains('Show-RdcOwnerHelp $report.Display $report.Export') -and
- $layout.Contains('Export=$report;Display=$report')) 'About keeps PID local and exports separate diagnostic text'
+ $layout.Contains('Export=$export;Display=$display;Rows=$rows')) 'About keeps PID local and exports separate diagnostic text'
  Check ($layout.Contains('if(-not $OwnerGui){[void]$accountMenu.Items.Add($verifyDeviceItem)}') -and
  $layout.Contains('if($OwnerGui){[void]$accountMenu.Items.Add($quotaAuthItem)}')) 'RC1 hides redundant device verification and retains managed quota display toggle'
  $hostRuntime=[IO.File]::ReadAllText((Join-Path $source 'RdcOwnerRuntime.cs'),[Text.Encoding]::UTF8)

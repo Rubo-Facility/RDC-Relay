@@ -94,7 +94,7 @@ public static class RdcHelpButtonMouseTest {
 }
 foreach($name in @('Get-RdcOwnerDialogText','Get-RdcOwnerJournalText','Write-RdcOwnerJournalTxtFile',
  'Save-RdcOwnerJournalTxt','New-RdcOwnerJournalDialog',
- 'Show-RdcOwnerJournal','New-RdcOwnerHelpDialog','New-RdcOwnerDiagnosticSnapshot','Get-RdcOwnerDiagnosticReport')){
+ 'Show-RdcOwnerJournal','New-RdcOwnerHelpDialog','New-RdcOwnerDiagnosticSnapshot','Get-RdcOwnerDiagnosticReport','Get-RdcOwnerWindowsVersion')){
  $fn=$ast.Find({param($n)
   $n -is [Management.Automation.Language.FunctionDefinitionAst] -and
   $n.Name -ceq $name
@@ -480,18 +480,18 @@ $aboutFn=$ast.Find({param($node)
 },$true)
 if(-not $aboutFn){throw 'OWNER_ABOUT_RENDERER_NOT_FOUND'}
 . ([scriptblock]::Create($aboutFn.Extent.Text))
-function Show-RdcOwnerHelp([string]$content,[string]$copyReport){$script:capturedHelp=$content;$script:capturedExport=$copyReport}
+function Show-RdcOwnerHelp([string]$content,[string]$copyReport,$rows){$script:capturedHelp=$content;$script:capturedExport=$copyReport;$script:capturedRows=$rows}
 $nl=[Environment]::NewLine;$appVersion='1.6.0'
 $now=[DateTime]::UtcNow
 $fixture=@{state='Ready';ownership='Owned';processAlive='observed_alive';transportReady='MANAGED_READY';authState='unavailable';toolActivity='idle';processPid=17531;lastToolSuccessUtcTicks=$now.AddSeconds(-2).Ticks;status='SECRET_SENTINEL';deviceId='PRIVATE_SENTINEL'}
-$script:ownerDiagnosticSnapshot=New-RdcOwnerDiagnosticSnapshot $fixture 'MANAGED_OWNER_RC1' $now
+$script:ownerDiagnosticSnapshot=New-RdcOwnerDiagnosticSnapshot $fixture 'MANAGED_OWNER_RC1' $now '   - Version: 0.3.4'
 Show-RdcAbout
 Check ($script:capturedHelp.Contains('PID Remote: 17531') -and
- $script:capturedExport.Contains('Requested Remote version: latest') -and
+ $script:capturedExport.Contains('Remote version: 0.3.4') -and
  $script:capturedExport.Contains('Connection: Connected') -and
- $script:capturedExport.Contains('Actual Remote version: Unknown') -and
- $script:capturedExport -notmatch '17531|SECRET_SENTINEL|PRIVATE_SENTINEL|PID Remote:') 'English diagnostics report only bounded safe fields, actual version unknown, PID local'
-$copyHelp=New-RdcOwnerHelpDialog $script:capturedHelp $script:capturedExport
+ $script:capturedExport.Contains('Authorization: Confirmed') -and
+ $script:capturedExport -notmatch '17531|SECRET_SENTINEL|PRIVATE_SENTINEL|PID Remote:') 'English diagnostics report only bounded safe fields, actual startup version, PID local'
+$copyHelp=New-RdcOwnerHelpDialog $script:capturedHelp $script:capturedExport $script:capturedRows
 try{
  $copy=$copyHelp.Controls.Find('rc1-help-copy-report',$true)[0]
  Check ($copy.Text -ceq 'Copy report' -and $copy.Tag -ceq $script:capturedExport -and $copy.DialogResult -eq [Windows.Forms.DialogResult]::None) 'explicit Copy report uses only export snapshot, not displayed PID or journal'
@@ -499,13 +499,15 @@ try{
  $layout=$copyHelp.Controls['rc1-help-layout'];$layout.PerformLayout()
  $footer=$layout.GetControlFromPosition(0,2);$footer.PerformLayout()
  $journal=$footer.GetControlFromPosition(0,0);$close=$footer.GetControlFromPosition(2,0)
- Check ($footer.ColumnCount -eq 3 -and $journal.Right -le $copy.Left -and $copy.Right -le $close.Left -and $close.Right -le $footer.ClientSize.Width -and $copyHelp.AcceptButton -eq $close) 'all three diagnostic dialog actions fit without overlap; Close stays default'
+ $grid=$layout.GetControlFromPosition(0,1);$grid.PerformLayout()
+ Check ($grid.ColumnCount -eq 2 -and $grid.RowCount -eq 11 -and $grid.GetControlFromPosition(1,8).TextAlign -eq [Drawing.ContentAlignment]::MiddleRight -and $grid.GetControlFromPosition(1,8).Text -ceq 'Confirmed') 'diagnostic rows right aligned and auth shown explicitly'
+ Check ($footer.ColumnCount -eq 3 -and $journal.Right -le $copy.Left -and ($copy.Left-$journal.Right) -le 18 -and $copy.Right -le $close.Left -and $close.Right -le $footer.ClientSize.Width -and $copyHelp.AcceptButton -eq $close) 'all three diagnostic dialog actions fit without overlap; Close stays default'
 }finally{$copyHelp.Dispose()}
 $script:ownerDiagnosticSnapshot.Received=$now.AddMinutes(-1)
 Show-RdcAbout
 Check ($script:capturedExport.Contains('Connection: Unknown') -and $script:capturedHelp.Contains('PID Remote: Unknown')) 'stale snapshot is not current evidence'
 $script:ownerUiTexts=[RdcUiLanguage]::LoadResources((Join-Path (Split-Path -Parent $PSScriptRoot) 'Source'),'ru-RU')
-$script:ownerDiagnosticSnapshot=New-RdcOwnerDiagnosticSnapshot $fixture 'MANAGED_OWNER_RC1' ([DateTime]::UtcNow)
+$script:ownerDiagnosticSnapshot=New-RdcOwnerDiagnosticSnapshot $fixture 'MANAGED_OWNER_RC1' ([DateTime]::UtcNow) '   - Version: 0.3.4'
 Show-RdcAbout
 Check ($script:capturedExport.Contains('Соединение: Подключён') -and $script:capturedHelp.Contains('PID Remote: 17531')) 'Russian diagnostics localized and local PID preserved'
 $OwnerGui=$false

@@ -15,7 +15,7 @@ Check ($errors.Count -eq 0) 'production GUI source parses'
 foreach($name in @('Get-RdcOwnerDialogText','New-RdcOwnerAccountSwitchDialog',
  'New-RdcOwnerStopDialog','Show-RdcOwnerStopConfirmation',
  'New-RdcOwnerReconnectDialog','Show-RdcOwnerReconnectConfirmation',
- 'New-RdcOwnerHelpDialog','Show-RdcOwnerHelp','Get-RdcOwnerDiagnosticReport')){
+ 'New-RdcOwnerHelpDialog','Show-RdcOwnerHelp','Get-RdcOwnerDiagnosticReport','Get-RdcOwnerWindowsVersion')){
  $fn=$ast.Find({param($n)
   $n -is [Management.Automation.Language.FunctionDefinitionAst] -and
   $n.Name -ceq $name
