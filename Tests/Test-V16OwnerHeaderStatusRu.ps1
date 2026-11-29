@@ -41,6 +41,8 @@ $rows=@(
  @{State='Fault';Detail='Remote authorization timed out';Observed=$false;Name='Время авторизации истекло';Info='Переподключите или запустите Remote'},
  @{State='Fault';Detail='Remote start failed';Observed=$false;Name='Ошибка связи';Info='Не удалось запустить Remote'},
  @{State='Fault';Detail='Remote startup failed; inspect Host status and retry manually';Observed=$false;Name='Ошибка связи';Info='Запустите Remote вручную'},
+ @{State='Fault';Detail='Account switch refused; external Remote status unverified; owned Remote remains stopped';Observed=$false;Name='Ошибка связи';Info='Наличие другого Remote не проверено; свой Remote остановлен'},
+ @{State='Disconnected';Detail='External Remote presence unverified';Observed=$false;Name='Отключён';Info='Не удалось проверить наличие другого Remote'},
  @{State='Fault';Detail='Account switch refused; owned Remote remains stopped';Observed=$false;Name='Ошибка связи';Info='Смена аккаунта отклонена; Remote остановлен'},
  @{State='Fault';Detail='Authorization revoked; Remote restart failed';Observed=$false;Name='Ошибка связи';Info='Авторизация отозвана; запуск не удался'},
  @{State='Fault';Detail='Logout not confirmed; Remote remains stopped';Observed=$false;Name='Ошибка связи';Info='Выход не подтверждён; Remote остановлен'},
@@ -77,6 +79,9 @@ foreach($state in @('Ready','Connecting','AuthPending','Reconnecting','Fault','D
 # The same sanitized state/detail values must produce English without changing
 # the technical Host state codes or interpolating untrusted diagnostic strings.
 $script:ownerUiTexts=[RdcUiLanguage]::LoadResources((Join-Path $root 'Source'),'en-US')
+$unknownEn=Get-Rc1OwnerConnectionText 'Disconnected' 'External Remote presence unverified' $false
+$switchUnknownEn=Get-Rc1OwnerConnectionText 'Fault' 'Account switch refused; external Remote status unverified; owned Remote remains stopped' $false
+Check ($unknownEn.Name -ceq 'Disconnected' -and $unknownEn.Detail -ceq 'Cannot verify whether another Remote is running' -and $switchUnknownEn.Detail -ceq 'Other Remote status unverified; own Remote stopped') 'unknown scan and stopped account-switch feedback translated in English'
 $waitingEn=Get-Rc1OwnerConnectionText 'Reconnecting' 'Remote channel unconfirmed; awaiting new connectivity evidence' $false
 Check ($waitingEn.Waiting -and $waitingEn.Name -ceq 'Connected' -and $waitingEn.Detail -ceq 'Waiting for a request') 'quiet owned timeout retains Connected heading and secondary waiting detail in English'
 $observedWait=Get-Rc1OwnerConnectionText 'Reconnecting' 'Remote channel unconfirmed; awaiting new connectivity evidence' $true

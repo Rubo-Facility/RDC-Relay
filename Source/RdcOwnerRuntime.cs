@@ -1447,11 +1447,15 @@ public sealed class RdcOwnerRuntime : IDisposable {
        if(managedMode && !observedMode && accountLogoutProcess==null &&
           !accountSwitchFaultLatched &&
           (managedProcess==null || !managedProcess.Running) &&
-          !AnotherDesktopCommanderRemote() && !AnotherLegacyShell()){
+          !AnotherLegacyShell()){
+        RequireRemoteAbsence(ScanExternalRemote());
         autoStartPending=false;exitRequested=true;closeGeneration++;
         Append("host","verified idle Host accepted cooperative RC1 upgrade");
        }else Append("host","idle upgrade refused: Remote or legacy shell active");
-      }catch{Append("host","idle upgrade refused: OS identity scan unavailable");}
+      }catch(Exception problem){
+       Append("host",problem.Message=="RC1_EXISTING_REMOTE_ADOPTED_NO_DUPLICATE"?
+        "idle upgrade refused: external Remote active":"idle upgrade refused: OS identity scan unavailable");
+      }
      }
      if(reopenAfterModeChange && gui==null && guiState=="NONE" && !exitRequested){
       reopenAfterModeChange=false;OpenGui();
@@ -1771,7 +1775,10 @@ void RefreshTrayMenu(){
      managedDetail="Required Node.js runtime is missing; run RDC Relay Setup";
      remoteSupervisor.ManagedStatus(0,false,managedState,managedDetail);
     }
-    string notice=missingNode?
+    string guardNotice=ExternalRemoteGuardNoticeKey(failure);
+    string notice=guardNotice!=null?
+     RdcUiLanguage.Text(labels,guardNotice,"Remote action refused: external Remote absence not verified"):
+     missingNode?
       RdcUiLanguage.Text(labels,"owner.connection.detail.fault.nodeMissing",
        "Node.js с npm/npx отсутствует или не готов к работе. Запустите Setup либо завершите RDC Relay через трей и снова откройте Portable."):
       RdcUiLanguage.Text(labels,"tray.notice.actionFailed",
@@ -1958,18 +1965,19 @@ void RefreshTrayMenu(){
       accountSwitchFaultLatched||!String.IsNullOrEmpty(managedAuthFailure)||!guiAuthenticated||guiState!="CONNECTED"||reopenAfterModeChange)return false;
    if(!RdcOwnerAutoConnectPreference.Enabled(RdcOwnerAutoConnectPreference.CurrentPath)){autoStartPending=false;return false;}
    if(managedProcess!=null&&managedProcess.Running){autoStartPending=false;return true;}
-   try{StartManagedRemoteCore(true);autoStartPending=false;return true;}
+   try{StartManagedRemoteCore();autoStartPending=false;return true;}
    catch(Exception problem){
     string code=problem.Message??"";
     bool external=(code=="RC1_EXISTING_REMOTE_ADOPTED_NO_DUPLICATE"||
       code=="RC1_LEGACY_GUI_STILL_ACTIVE"||code=="RC1_EXTERNAL_REMOTE_SCAN_UNAVAILABLE"||
       code=="RC1_LEGACY_SHELL_SCAN_UNAVAILABLE");
-    // Only a verified external blocker may be retried after a bounded delay.
+    // External blockers or unverified scans may be rechecked after a bounded delay.
     // A genuine launch failure remains visible until an explicit user retry.
     autoStartPending=external;
     nextAutoStartUtc=DateTime.UtcNow.AddSeconds(5);
     bool nodeMissing=code=="RC1_PINNED_NPX_MISSING";
-    string reason=external?
+    bool scanUnavailable=code=="RC1_EXTERNAL_REMOTE_SCAN_UNAVAILABLE"||code=="RC1_LEGACY_SHELL_SCAN_UNAVAILABLE";
+    string reason=scanUnavailable?"External Remote presence unverified":external?
      "Waiting for the previous Remote and shell to exit; no duplicate launched":
      nodeMissing?"Required Node.js runtime is missing; run RDC Relay Setup":
      "Remote startup failed; inspect Host status and retry manually";
@@ -1985,7 +1993,7 @@ void RefreshTrayMenu(){
  public bool CanPromoteObservedRemote(){
   lock(gate){
    if(disposed||!observedMode||managedMode||trialRoot!=null||exitRequested||WindowsEnding)return false;
-   try{return !AnotherDesktopCommanderRemote()&&!AnotherLegacyShell();}
+   try{if(AnotherLegacyShell())return false;RequireRemoteAbsence(ScanExternalRemote());return true;}
    catch{return false;}
   }
  }
@@ -1993,7 +2001,8 @@ void RefreshTrayMenu(){
   lock(gate){
    if(!CanPromoteObservedRemote())return false;
    // Recheck immediately before changing modes; never import old PID.
-   if(AnotherDesktopCommanderRemote()||AnotherLegacyShell())return false;
+   try{if(AnotherLegacyShell())return false;RequireRemoteAbsence(ScanExternalRemote());}
+   catch{return false;}
    remoteSupervisor.PromoteObservedToManaged();
    observedMode=false;managedMode=true;reopenAfterModeChange=true;
    RecoverManagedLogsIfSafe();
@@ -2079,43 +2088,57 @@ void RefreshTrayMenu(){
       System.Text.RegularExpressions.RegexOptions.IgnoreCase))return ExternalRemotePresence.Present;
   return ExternalRemotePresence.Absent;
  }
- static ExternalRemotePresence ScanExternalRemote(){
+ static IEnumerable<KeyValuePair<string,string>> EnumerateExternalRemoteCandidates(){
+  using(var search=new ManagementObjectSearcher(
+   "SELECT Name,CommandLine FROM Win32_Process WHERE Name='cmd.exe' OR Name='node.exe'")){
+   using(ManagementObjectCollection rows=search.Get()){
+    foreach(ManagementBaseObject row in rows)
+     yield return new KeyValuePair<string,string>(row["Name"] as string,row["CommandLine"] as string);
+   }
+  }
+ }
+ // Failed or incomplete process enumeration never proves external absence.
+ static ExternalRemotePresence SummarizeExternalRemotePresence(IEnumerable<KeyValuePair<string,string>> rows){
   try{
    var result=ExternalRemotePresence.Absent;
-   using(var search=new ManagementObjectSearcher(
-    "SELECT Name,CommandLine FROM Win32_Process WHERE Name='cmd.exe' OR Name='node.exe'")){
-    using(ManagementObjectCollection rows=search.Get()){
-     foreach(ManagementBaseObject row in rows){
-      var evidence=ClassifyExternalRemoteCandidate(row["Name"] as string,row["CommandLine"] as string);
-      if(evidence==ExternalRemotePresence.Present)return evidence;
-      if(evidence==ExternalRemotePresence.Unknown)result=evidence;
-     }
-    }
+   foreach(var row in rows){
+    var evidence=ClassifyExternalRemoteCandidate(row.Key,row.Value);
+    if(evidence==ExternalRemotePresence.Present)return evidence;
+    if(evidence==ExternalRemotePresence.Unknown)result=evidence;
    }
    return result;
-  }catch{throw new InvalidOperationException("RC1_EXTERNAL_REMOTE_SCAN_UNAVAILABLE");}
+  }catch{return ExternalRemotePresence.Unknown;}
  }
- static void RequireAutomaticRemoteAbsence(ExternalRemotePresence evidence){
+ static ExternalRemotePresence ScanExternalRemote(){
+  return SummarizeExternalRemotePresence(EnumerateExternalRemoteCandidates());
+ }
+ static void RequireRemoteAbsence(ExternalRemotePresence evidence){
   if(evidence==ExternalRemotePresence.Present)
    throw new InvalidOperationException("RC1_EXISTING_REMOTE_ADOPTED_NO_DUPLICATE");
   if(evidence!=ExternalRemotePresence.Absent)
    throw new InvalidOperationException("RC1_EXTERNAL_REMOTE_SCAN_UNAVAILABLE");
  }
- static bool AnotherDesktopCommanderRemote(){
-  return ScanExternalRemote()==ExternalRemotePresence.Present;
+ static string ExternalRemoteGuardNoticeKey(Exception failure){
+  string code=failure.Message;
+  if(code=="RC1_EXTERNAL_REMOTE_SCAN_UNAVAILABLE"||code=="RC1_LEGACY_SHELL_SCAN_UNAVAILABLE")
+   return "owner.error.externalRemoteUnknown";
+  if(code=="RC1_EXISTING_REMOTE_ADOPTED_NO_DUPLICATE"||code=="RC1_ACCOUNT_SWITCH_EXTERNAL_REMOTE"||
+     code=="RC1_LEGACY_GUI_STILL_ACTIVE"||code=="RC1_ACCOUNT_SWITCH_LEGACY_SHELL")
+   return "owner.error.externalRemotePresent";
+  return null;
  }
- void StartManagedRemote(){StartManagedRemoteCore(managedRecoveryLaunch);}
- void StartManagedRemoteCore(bool automatic){
+ void RequireManagedLaunchExternalAbsence(){
+  if(AnotherLegacyShell())throw new InvalidOperationException("RC1_LEGACY_GUI_STILL_ACTIVE");
+  RequireRemoteAbsence(ScanExternalRemote());
+ }
+ void StartManagedRemote(){StartManagedRemoteCore();}
+ void StartManagedRemoteCore(){
   if(!managedMode||observedMode||exitRequested||WindowsEnding||accountLogoutProcess!=null)
    throw new InvalidOperationException("RC1_NOT_MANAGED");
   if(managedProcess!=null && managedProcess.Running)
    throw new InvalidOperationException("RC1_OWNED_REMOTE_ALREADY_RUNNING");
   if(!managedRecoveryLaunch)CancelManagedRecovery();
-  if(AnotherLegacyShell())
-   throw new InvalidOperationException("RC1_LEGACY_GUI_STILL_ACTIVE");
-  if(automatic)RequireAutomaticRemoteAbsence(ScanExternalRemote());
-  else if(AnotherDesktopCommanderRemote())
-   throw new InvalidOperationException("RC1_EXISTING_REMOTE_ADOPTED_NO_DUPLICATE");
+  RequireManagedLaunchExternalAbsence();
   string logRoot=Path.Combine(Path.GetDirectoryName(Path.GetDirectoryName(stateRoot)),"Logs");
   var observations=new List<string>(RdcOwnerEnvironmentDiagnostics.ObserveSystem());
   string launcherMode=null;bool verifiedInstalled=false;
@@ -2140,6 +2163,7 @@ void RefreshTrayMenu(){
      var preflightInfo=new RdcOwnerFailedSessionInfo{PreflightFailure=reason,PrerequisiteObservations=observations.ToArray()};
      managedCompletionKind=RdcOwnerCompletionDiagnostics.Classify(false,preflightInfo);
      managedAttemptSummary=RdcOwnerLogSessions.AttemptDiagnostics("preflight_failed",false,preflightInfo);
+     RequireManagedLaunchExternalAbsence();
      using(var store=new RdcOwnerLogSessions(logRoot))
       store.RecordPreflightFailure(reason,observations.ToArray());
      Append("remote","preflight failure report saved");
@@ -2147,14 +2171,14 @@ void RefreshTrayMenu(){
    }catch{Append("remote","preflight failure report unavailable");}
    throw;
   }
-  // Recheck after prerequisite observation, immediately before the guarded spawn.
-  if(automatic)RequireAutomaticRemoteAbsence(ScanExternalRemote());
-  StartManagedCaptureWithDiagnostics(npx,logRoot,observations.ToArray());
+  // The capture path rechecks after prerequisites/old-capture finalization,
+  // before recovering logs and again immediately before spawning.
+  StartManagedCaptureWithDiagnostics(npx,logRoot,observations.ToArray(),RequireManagedLaunchExternalAbsence);
  }
  // The production caller has already verified the no-external-Remote gate.
  // The explicit root argument also permits a disposable, fake-only fixture.
- void StartManagedCapture(string npx,string logRoot){StartManagedCaptureWithDiagnostics(npx,logRoot,null);}
- void StartManagedCaptureWithDiagnostics(string npx,string logRoot,string[] observations){
+ void StartManagedCapture(string npx,string logRoot){StartManagedCaptureWithDiagnostics(npx,logRoot,null,null);}
+ void StartManagedCaptureWithDiagnostics(string npx,string logRoot,string[] observations,Action requireAbsence){
   if(WindowsEnding)throw new InvalidOperationException("RC1_WINDOWS_ENDING");
   if(managedProcess!=null){
    int oldExit;
@@ -2173,9 +2197,11 @@ void RefreshTrayMenu(){
   RdcOwnerLogParts sink=null;
   bool began=false;
   try{
+   if(requireAbsence!=null)requireAbsence();
    sessions=new RdcOwnerLogSessions(logRoot);sessions.Recover();
    sink=sessions.Begin();began=true;
    if(WindowsEnding)throw new InvalidOperationException("RC1_WINDOWS_ENDING");
+   if(requireAbsence!=null)requireAbsence();
    child.StartCaptured(npx,"--yes @wonderwhy-er/desktop-commander@latest remote",sourceRoot);
    managedProcess=child;managedLogSessions=sessions;
    managedAuthFailure="";managedSessionRenewedUtc=DateTime.MinValue;
@@ -2315,14 +2341,16 @@ void RefreshTrayMenu(){
    stopped=true;
    // The shared local device authorization must not be revoked if ANY other
    // Remote or legacy GUI remains. Failure leaves this owned Remote stopped.
-   if(AnotherDesktopCommanderRemote()||AnotherLegacyShell())
-    throw new InvalidOperationException("RC1_ACCOUNT_SWITCH_EXTERNAL_REMOTE");
+   if(AnotherLegacyShell())throw new InvalidOperationException("RC1_ACCOUNT_SWITCH_EXTERNAL_REMOTE");
+   RequireRemoteAbsence(ScanExternalRemote());
    string file=Path.Combine(stateRoot,"logout-"+Guid.NewGuid().ToString("N")+".log");
    CheckPath(file);
    managedLogs.Add(file); // account for a partially created private log too
    var worker=new RdcOwnerManagedProcess();
    try{
     if(WindowsEnding)throw new InvalidOperationException("RC1_WINDOWS_ENDING");
+    if(AnotherLegacyShell())throw new InvalidOperationException("RC1_ACCOUNT_SWITCH_EXTERNAL_REMOTE");
+    RequireRemoteAbsence(ScanExternalRemote());
     worker.Start(npx,"--yes @wonderwhy-er/desktop-commander@latest remote --logout",sourceRoot,file);
     accountLogoutProcess=worker;
    }catch{worker.Dispose();throw;}
@@ -2333,7 +2361,10 @@ void RefreshTrayMenu(){
   }catch(Exception failure){
    if(stopped){
     accountSwitchFaultLatched=true;autoStartPending=false;
-    managedState="Fault";managedDetail="Account switch refused; owned Remote remains stopped";
+    managedState="Fault";
+    managedDetail=ExternalRemoteGuardNoticeKey(failure)=="owner.error.externalRemoteUnknown"?
+     "Account switch refused; external Remote status unverified; owned Remote remains stopped":
+     "Account switch refused; owned Remote remains stopped";
     remoteSupervisor.ManagedStatus(0,false,managedState,managedDetail);
     Append("remote","account change did not start: "+failure.GetType().Name);
    }
@@ -3206,6 +3237,12 @@ void RefreshTrayMenu(){
       Append("remote","managed action denied: RC1_PINNED_NPX_MISSING");
       return Error(requestId,"MANAGED_NODE_MISSING");
      }
+     string guardNotice=ExternalRemoteGuardNoticeKey(problem);
+     if(guardNotice!=null){
+      Append("remote","managed action denied: "+problem.Message);
+      return Error(requestId,guardNotice=="owner.error.externalRemoteUnknown"?
+       "MANAGED_EXTERNAL_REMOTE_UNKNOWN":"MANAGED_EXTERNAL_REMOTE_PRESENT");
+     }
      Append("remote","managed action denied: "+problem.GetType().Name);
      return Error(requestId,"MANAGED_"+problem.GetType().Name.ToUpperInvariant());
     }
@@ -3251,10 +3288,12 @@ void RefreshTrayMenu(){
   try{
    string logs=Path.Combine(Path.GetDirectoryName(Path.GetDirectoryName(stateRoot)),"Logs");
    if(!Directory.Exists(logs))return;
-   if(WindowsEnding||AnotherLegacyShell()||AnotherDesktopCommanderRemote())return;
+   if(WindowsEnding||AnotherLegacyShell())return;
+   RequireRemoteAbsence(ScanExternalRemote());
    using(var sessions=new RdcOwnerLogSessions(logs)){sessions.Recover();}
   }catch(Exception error){
-   Append("remote","managed log recovery pending: "+error.GetType().Name);
+   Append("remote","managed log recovery pending: "+(ExternalRemoteGuardNoticeKey(error)!=null?
+    error.Message:error.GetType().Name));
   }
  }
  public void Run(){if(hostReadySignal!=null)hostReadySignal.Set();Application.Run(context);}

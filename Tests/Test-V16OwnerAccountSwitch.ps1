@@ -28,7 +28,8 @@ try{
  $ownerSource=Get-Content -LiteralPath (Join-Path $repo 'Source\rc1-owner-gui.ps1') -Raw -Encoding UTF8
  Check ($hostSource.Contains('void BeginManagedAccountSwitch()') -and
   $hostSource.Contains('StopManagedRemote();') -and
-  $hostSource.Contains('if(AnotherDesktopCommanderRemote()||AnotherLegacyShell())') -and
+  $hostSource.Contains('if(AnotherLegacyShell())throw new InvalidOperationException("RC1_ACCOUNT_SWITCH_EXTERNAL_REMOTE");') -and
+  $hostSource.Contains('RequireRemoteAbsence(ScanExternalRemote());') -and
   $hostSource.Contains('if(action=="SWITCH_ACCOUNT")BeginManagedAccountSwitch();')) 'Host owns logout route after verified Remote stop'
  Check ($hostSource.Contains('accountLogoutProcess.TryGetCompletedExitCode(out code)') -and
   $hostSource.Contains('if(code!=0)throw') -and
