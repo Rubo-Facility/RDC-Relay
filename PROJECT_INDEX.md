@@ -2,7 +2,7 @@
 
 **Repository:** https://github.com/Rubo-Facility/RDC-Relay
 
-**Current release:** [1.6.0](https://github.com/Rubo-Facility/RDC-Relay/releases/tag/v1.6.0); [1.5.18](https://github.com/Rubo-Facility/RDC-Relay/releases/tag/v1.5.18) remains the legacy anchor.
+**Current release:** [1.6.1](https://github.com/Rubo-Facility/RDC-Relay/releases/tag/v1.6.1); [1.6.0](https://github.com/Rubo-Facility/RDC-Relay/releases/tag/v1.6.0) is retained for rollback. The 1.5.x public distribution and legacy migration feed are retired.
 
 **Methodology:** external read-only [AI DevBook](https://github.com/Rubo-Facility/AI-DevBook), dynamic branch `main`; verified reading checkpoint `25f0b1fc79a4293fe7377ac2026c8a1b008be74b` (0.7-draft, 2026-11-29, owner-authorized refresh). Previous project checkpoint: `5d479bffc663f17aae7f721c89d5f47de8a7ffe6` (2026-11-13). No project-local copy or methodology-file modifications. See [AGENTS.md](AGENTS.md) for entry and boundaries; see [PROJECT_CONTEXT.md](PROJECT_CONTEXT.md) for the session transition. This SHA is a checkpoint, not a permanent pin or evidence of every chat's reading.
 
@@ -23,6 +23,6 @@
 | Future transport research | [Results matrix](docs/dev/research/RESULTS_MATRIX.md) (historical evidence, not current implementation authorization) |
 
 ## Source tree and release separation
-Development: `Source/`, `Installer/`, `Scripts/`, `Tests/`, `Assets/`. The public snapshot uses legacy `Source/` and current `FullHost/`; do not merge development wholesale into public branches. Build the explicit qualification/public candidate via `Scripts/build-rc1-full.ps1 -Build -ReleaseQualification -PublicPreflight` only under release authorization. Publish exact reviewed assets, not a later source rebuild. Dev documentation, experiments and private data never belong in the payload.
+Development: `Source/`, `Installer/`, `Scripts/`, `Tests/`, `Assets/`. The public snapshot uses `FullHost/` and the single Full Host update manifest in `Source/`; do not merge development wholesale into public branches. Build the explicit qualification/public candidate via `Scripts/build-rc1-full.ps1 -Build -ReleaseQualification -PublicPreflight` only under release authorization. Publish exact reviewed assets, not a later source rebuild. Dev documentation, experiments and private data never belong in the payload.
 
 The GitHub repository is public, including development branches. Local logs, account data, private paths and credentials must remain outside Git.
