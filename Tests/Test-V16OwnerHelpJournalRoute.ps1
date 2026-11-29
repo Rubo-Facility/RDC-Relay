@@ -94,7 +94,7 @@ public static class RdcHelpButtonMouseTest {
 }
 foreach($name in @('Get-RdcOwnerDialogText','Get-RdcOwnerJournalText','Write-RdcOwnerJournalTxtFile',
  'Save-RdcOwnerJournalTxt','New-RdcOwnerJournalDialog',
- 'Show-RdcOwnerJournal','New-RdcOwnerHelpDialog')){
+ 'Show-RdcOwnerJournal','New-RdcOwnerHelpDialog','New-RdcOwnerDiagnosticSnapshot','Get-RdcOwnerDiagnosticReport')){
  $fn=$ast.Find({param($n)
   $n -is [Management.Automation.Language.FunctionDefinitionAst] -and
   $n.Name -ceq $name
@@ -480,27 +480,29 @@ $aboutFn=$ast.Find({param($node)
 },$true)
 if(-not $aboutFn){throw 'OWNER_ABOUT_RENDERER_NOT_FOUND'}
 . ([scriptblock]::Create($aboutFn.Extent.Text))
-function Show-RdcOwnerHelp([string]$content){$script:capturedHelp=$content}
+function Show-RdcOwnerHelp([string]$content,[string]$copyReport){$script:capturedHelp=$content;$script:capturedExport=$copyReport}
 $nl=[Environment]::NewLine;$appVersion='1.6.0'
-$script:ownerRemotePid=0;$script:ownerObservedMode=$false;$script:ownerManagedMode=$true
-$script:capturedHelp=''
+$now=[DateTime]::UtcNow
+$fixture=@{state='Ready';ownership='Owned';processAlive='observed_alive';transportReady='MANAGED_READY';authState='unavailable';toolActivity='idle';processPid=17531;lastToolSuccessUtcTicks=$now.AddSeconds(-2).Ticks;status='SECRET_SENTINEL';deviceId='PRIVATE_SENTINEL'}
+$script:ownerDiagnosticSnapshot=New-RdcOwnerDiagnosticSnapshot $fixture 'MANAGED_OWNER_RC1' $now
 Show-RdcAbout
-Check ($script:capturedHelp.Contains('Host starts Desktop Commander Remote (latest).') -and
- $script:capturedHelp.Contains('Closing the window closes only the GUI') -and
- $script:capturedHelp.Contains('PID Remote:')) 'English managed-mode About preserves correct Host/Remote lifecycle'
-$script:ownerObservedMode=$true;$script:ownerManagedMode=$false
+Check ($script:capturedHelp.Contains('PID Remote: 17531') -and
+ $script:capturedExport.Contains('Requested Remote version: latest') -and
+ $script:capturedExport.Contains('Connection: Connected') -and
+ $script:capturedExport.Contains('Actual Remote version: Unknown') -and
+ $script:capturedExport -notmatch '17531|SECRET_SENTINEL|PRIVATE_SENTINEL|PID Remote:') 'English diagnostics report only bounded safe fields, actual version unknown, PID local'
+$copyHelp=New-RdcOwnerHelpDialog $script:capturedHelp $script:capturedExport
+try{
+ $copy=$copyHelp.Controls.Find('rc1-help-copy-report',$true)[0]
+ Check ($copy.Text -ceq 'Copy report' -and $copy.Tag -ceq $script:capturedExport -and $copy.DialogResult -eq [Windows.Forms.DialogResult]::None) 'explicit Copy report uses only export snapshot, not displayed PID or journal'
+}finally{$copyHelp.Dispose()}
+$script:ownerDiagnosticSnapshot.Received=$now.AddMinutes(-1)
 Show-RdcAbout
-Check ($script:capturedHelp.Contains('An existing Desktop Commander Remote is running.') -and
- $script:capturedHelp.Contains('does not disconnect a previously started Remote')) 'English observed About preserves no-control/no-disconnect semantics'
-$script:ownerObservedMode=$false;$script:ownerManagedMode=$false
-Show-RdcAbout
-Check ($script:capturedHelp.Contains('Test mode: Desktop Commander Remote is not connected.') -and
- -not $script:capturedHelp.Contains('Host starts Desktop Commander Remote')) 'English fake-only About does not claim actual Remote startup'
+Check ($script:capturedExport.Contains('Connection: Unknown') -and $script:capturedHelp.Contains('PID Remote: Unknown')) 'stale snapshot is not current evidence'
 $script:ownerUiTexts=[RdcUiLanguage]::LoadResources((Join-Path (Split-Path -Parent $PSScriptRoot) 'Source'),'ru-RU')
-$script:ownerManagedMode=$true
+$script:ownerDiagnosticSnapshot=New-RdcOwnerDiagnosticSnapshot $fixture 'MANAGED_OWNER_RC1' ([DateTime]::UtcNow)
 Show-RdcAbout
-Check ($script:capturedHelp.Contains('Host запускает Desktop Commander Remote (latest).') -and
- $script:capturedHelp.Contains('Закрытие окна закрывает только GUI')) 'Russian About retains original approved Owner copy'
+Check ($script:capturedExport.Contains('Соединение: Подключён') -and $script:capturedHelp.Contains('PID Remote: 17531')) 'Russian diagnostics localized and local PID preserved'
 $OwnerGui=$false
 Write-Output ('RC1_HELP_JOURNAL_ROUTE_PASS='+$pass+' FAIL='+$fail)
 if($fail){exit 1}

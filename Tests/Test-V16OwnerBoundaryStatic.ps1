@@ -41,9 +41,9 @@ try{
    -not ([regex]::IsMatch($owner,'(?m)^\s*\$openLogItem\s*(?:\.|\[|=)')) -and
    $owner.Contains('OPEN_EXTERNAL') -and $owner.Contains('RC1_NAVIGATION_NOT_APPROVED')) 'safe devices and current About journal routed through Host-verified capabilities'
  $source=Get-Content -LiteralPath $file -Raw -Encoding UTF8
- Check ($source.Contains('Закрытие окна закрывает только GUI; Host и Remote продолжают работать.') -and
- $source.Contains('Режим проверки: Desktop Commander Remote не подключён.') -and
- $source.Contains('PID Remote: ')) 'RC1 About explains close semantics and keeps diagnostics at bottom'
+ Check ($source.Contains('function Get-RdcOwnerDiagnosticReport') -and
+ $source.Contains('Show-RdcOwnerHelp $report.Display $report.Export') -and
+ $source.Contains('rc1-help-copy-report')) 'RC1 About uses a bounded snapshot and explicit copy action'
  Check ($source.Contains('if (-not $SelfTest -and -not $OwnerGui)') -and $source.Contains('$script:enableUpdateNotice = -not $OwnerGui')) 'legacy mutex and updater bypassed'
  $runtime=Get-Content -LiteralPath (Join-Path $src 'RdcOwnerRuntime.cs') -Raw -Encoding UTF8
  Check ($runtime.Contains('CreateThen(TicketPayload()') -and $runtime.Contains('ticketStore.RevokeOnlyOwned()')) 'ticket failure and clean close use same owned-token guard'

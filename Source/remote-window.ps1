@@ -7512,7 +7512,81 @@ $helpButton.Add_Click({
 
 # Keep all existing mode-specific Help content, but present it in an
 # Owner-only dark scrollable dialog instead of a light system MessageBox.
-function New-RdcOwnerHelpDialog([string]$content) {
+# Only fixed enums and bounded numeric observations are retained. Never retain
+# identity, raw status, tool names, arguments, logs or private paths here.
+function New-RdcOwnerDiagnosticSnapshot($remote,[string]$mode,[DateTime]$received) {
+    $out=@{Received=$received;Mode='Unknown';State='Unknown';Ownership='Unknown';Alive='unknown';Transport='unknown';Auth='unknown';Activity='unknown';Pid=0;LastSuccess=0L}
+    if($mode -cnotin @('MANAGED_OWNER_RC1','OBSERVED_READ_ONLY_RC1','FAKE_ONLY_RC1') -or !$remote){return $out}
+    $out.Mode=$mode
+    if($mode -ceq 'FAKE_ONLY_RC1'){return $out}
+    foreach($entry in @(
+        @('State','state',@('Disconnected','Connecting','AuthPending','Ready','Fault','Reconnecting')),
+        @('Ownership','ownership',@('Owned','Adopted')),
+        @('Alive','processAlive',@('observed_alive','observed_exited')),
+        @('Transport','transportReady',@('MANAGED_READY','OBSERVED_READY','not_connected')),
+        @('Auth','authState',@('MANAGED_AUTH','OBSERVED_AUTH','unavailable')),
+        @('Activity','toolActivity',@('working','hold','idle'))
+    )){
+        $v=$remote.($entry[1])
+        if($v -is [string] -and $v -cin $entry[2]){$out[$entry[0]]=$v}
+    }
+    if($out.Alive -ceq 'observed_alive'){
+        if(($remote.processPid -is [int] -or $remote.processPid -is [long]) -and $remote.processPid -gt 0 -and $remote.processPid -le [int]::MaxValue){$out.Pid=[int]$remote.processPid}
+        $ticks=$remote.lastToolSuccessUtcTicks
+        if(($ticks -is [long] -or $ticks -is [int]) -and $ticks -gt 0 -and $ticks -le $received.Ticks){$out.LastSuccess=[long]$ticks}
+    }
+    return $out
+}
+function Get-RdcOwnerDiagnosticReport($snapshot,[string]$version,[string]$windows,[bool]$gpu,[DateTime]$now) {
+    $unknown=Get-RdcOwnerDialogText 'diagnostic.value.unknown' 'Неизвестно'
+    $fresh=$snapshot -is [hashtable] -and $snapshot.Received -is [DateTime] -and $snapshot.Received -le $now -and ($now-$snapshot.Received).TotalSeconds -le 5
+    if(!$fresh){$snapshot=@{}}
+    $values=@{}
+    foreach($item in @(
+        @('Mode',@('MANAGED_OWNER_RC1','OBSERVED_READ_ONLY_RC1','FAKE_ONLY_RC1')),
+        @('State',@('Disconnected','Connecting','AuthPending','Ready','Fault','Reconnecting')),
+        @('Ownership',@('Owned','Adopted')),
+        @('Alive',@('observed_alive','observed_exited')),
+        @('Transport',@('MANAGED_READY','OBSERVED_READY','not_connected')),
+        @('Auth',@('MANAGED_AUTH','OBSERVED_AUTH','unavailable')),
+        @('Activity',@('working','hold','idle'))
+    )){
+        $v=$snapshot[$item[0]]
+        $values[$item[0]]=if($v -is [string] -and $v -cin $item[1]){Get-RdcOwnerDialogText ('diagnostic.value.'+$v) $unknown}else{$unknown}
+    }
+    if($version -cnotmatch '\A[0-9]{1,9}(\.[0-9]{1,9}){2}( RC[1-9][0-9]{0,3})?\z'){$version=$unknown}
+    if($windows -cnotmatch '\A[0-9]{1,10}(\.[0-9]{1,10}){2}\z'){$windows=$unknown}
+    $last=$unknown
+    $ticks=$snapshot.LastSuccess
+    if(($ticks -is [int] -or $ticks -is [long]) -and $ticks -gt 0 -and $ticks -le $snapshot.Received.Ticks -and $snapshot.Alive -ceq 'observed_alive'){
+        $last=[DateTime]::new([long]$ticks,[DateTimeKind]::Utc).ToString('yyyy-MM-dd HH:mm:ss',[Globalization.CultureInfo]::InvariantCulture)+' UTC'
+    }
+    $hostState=if($fresh){Get-RdcOwnerDialogText 'diagnostic.value.fresh' 'Снимок получен'}else{$unknown}
+    $requested=if($snapshot.Mode -ceq 'MANAGED_OWNER_RC1'){'latest'}else{$unknown}
+    $renderer=if($gpu){Get-RdcOwnerDialogText 'diagnostic.value.gpu' 'GPU'}else{Get-RdcOwnerDialogText 'diagnostic.value.software' 'Программный'}
+    $lines=@(
+        ((Get-RdcOwnerDialogText 'diagnostic.relay' 'Версия RDC Relay: ')+$version)
+        ((Get-RdcOwnerDialogText 'diagnostic.windows' 'Windows: ')+$windows)
+        ((Get-RdcOwnerDialogText 'diagnostic.host' 'Host: ')+$hostState)
+        ((Get-RdcOwnerDialogText 'diagnostic.mode' 'Режим: ')+$values.Mode)
+        ((Get-RdcOwnerDialogText 'diagnostic.requested' 'Запрошенная версия Remote: ')+$requested)
+        ((Get-RdcOwnerDialogText 'diagnostic.actual' 'Фактическая версия Remote: ')+$unknown)
+        ((Get-RdcOwnerDialogText 'diagnostic.process' 'Процесс Remote: ')+$values.Alive)
+        ((Get-RdcOwnerDialogText 'diagnostic.ownership' 'Владение: ')+$values.Ownership)
+        ((Get-RdcOwnerDialogText 'diagnostic.connection' 'Соединение: ')+$values.State)
+        ((Get-RdcOwnerDialogText 'diagnostic.transport' 'Подтверждение связи: ')+$values.Transport)
+        ((Get-RdcOwnerDialogText 'diagnostic.auth' 'Авторизация: ')+$values.Auth)
+        ((Get-RdcOwnerDialogText 'diagnostic.activity' 'Активность: ')+$values.Activity)
+        ((Get-RdcOwnerDialogText 'diagnostic.success' 'Последнее подтверждённое завершение вызова: ')+$last)
+        ((Get-RdcOwnerDialogText 'diagnostic.renderer' 'Разделитель: ')+$renderer)
+    )
+    $report=[string]::Join([Environment]::NewLine,[string[]]$lines)
+    $helpPid=$unknown
+    if($snapshot.Alive -ceq 'observed_alive' -and $snapshot.Pid -is [int] -and $snapshot.Pid -gt 0){$helpPid=[string]$snapshot.Pid}
+    return [pscustomobject]@{Export=$report;Display=$report+[Environment]::NewLine+'PID Remote: '+$helpPid}
+}
+
+function New-RdcOwnerHelpDialog([string]$content,[string]$copyReport='') {
     $dialog=New-Object Windows.Forms.Form
     $dialog.Name='rc1-help-dialog'
     $dialog.Text=(Get-RdcOwnerDialogText 'help.dialog.title' 'RDC Relay — справка')
@@ -7591,9 +7665,11 @@ function New-RdcOwnerHelpDialog([string]$content) {
     $buttons=New-Object Windows.Forms.TableLayoutPanel
     $buttons.Name='rc1-help-buttons'
     $buttons.Dock=[Windows.Forms.DockStyle]::Fill
-    $buttons.ColumnCount=2
+    $hasReport=$OwnerGui -and ![string]::IsNullOrEmpty($copyReport)
+    $buttons.ColumnCount=if($hasReport){3}else{2}
     $buttons.RowCount=1
     [void]$buttons.ColumnStyles.Add([Windows.Forms.ColumnStyle]::new([Windows.Forms.SizeType]::Percent,100))
+    if($hasReport){[void]$buttons.ColumnStyles.Add([Windows.Forms.ColumnStyle]::new([Windows.Forms.SizeType]::Absolute,204))}
     [void]$buttons.ColumnStyles.Add([Windows.Forms.ColumnStyle]::new([Windows.Forms.SizeType]::Absolute,96))
     $buttons.Padding=[Windows.Forms.Padding]::new(0,8,0,0)
     $buttons.Margin=[Windows.Forms.Padding]::new(0,0,0,0)
@@ -7619,7 +7695,29 @@ function New-RdcOwnerHelpDialog([string]$content) {
     $close.DialogResult=[Windows.Forms.DialogResult]::OK
     $close.Margin=[Windows.Forms.Padding]::new(0)
     [void]$buttons.Controls.Add($showJournal,0,0)
-    [void]$buttons.Controls.Add($close,1,0)
+    if($hasReport){
+        $copy=New-Object RdcModalButton
+        $copy.AmbientShadow=[bool]$OwnerGui
+        $copy.Name='rc1-help-copy-report'
+        $copy.Text=(Get-RdcOwnerDialogText 'diagnostic.copy' 'Копировать отчёт')
+        $copy.AccessibleName=$copy.Text
+        $copy.Size=[Drawing.Size]::new(192,34)
+        $copy.Margin=[Windows.Forms.Padding]::new(0)
+        $copy.Tag=$copyReport
+        $copy.Add_Click({
+            param($sender,$e)
+            try{
+                [Windows.Forms.Clipboard]::SetText([string]$sender.Tag,[Windows.Forms.TextDataFormat]::UnicodeText)
+                $sender.Text=Get-RdcOwnerDialogText 'diagnostic.copied' 'Скопировано'
+            }catch{
+                $sender.Text=Get-RdcOwnerDialogText 'diagnostic.copyFailed' 'Повторить копирование'
+            }
+            $sender.AccessibleName=$sender.Text
+            $sender.Invalidate()
+        })
+        [void]$buttons.Controls.Add($copy,1,0)
+    }
+    [void]$buttons.Controls.Add($close,($buttons.ColumnCount-1),0)
     [void]$layout.Controls.Add($buttons,0,2)
     if($OwnerGui){
         # Extend the action row into the existing 24px horizontal gutter.
@@ -7653,8 +7751,8 @@ function New-RdcOwnerHelpDialog([string]$content) {
     $dialog.ActiveControl=$close
     return $dialog
 }
-function Show-RdcOwnerHelp([string]$content) {
-    $helpDialog=New-RdcOwnerHelpDialog $content
+function Show-RdcOwnerHelp([string]$content,[string]$copyReport='') {
+    $helpDialog=New-RdcOwnerHelpDialog $content $copyReport
     try { return $helpDialog.ShowDialog($form) }
     finally { $helpDialog.Dispose() }
 }
@@ -8243,35 +8341,14 @@ function Show-RdcAbout {
         'Повторные запуски обычно используют сохранённую сессию. ' + $nl + $nl +
         'Пароли и токены эта оболочка не копирует и не хранит.'
     if ($OwnerGui) {
-        if($script:ownerObservedMode){
-            $helpText = 'RDC Relay 1.6.0 RC1' + $nl + $nl +
-              'Найден уже работающий Desktop Commander Remote. Приложение показывает его состояние, не прерывая подключение.' + $nl + $nl +
-              'Закрытие окна закрывает только GUI; Host и Remote продолжают работать.' + $nl +
-              'Повторное открытие через трей восстанавливает состояние и журнал.' + $nl +
-              'Полное завершение RDC Relay через трей не отключает ранее запущенный Remote.'
-        }elseif($script:ownerManagedMode){
-            $helpText = 'RDC Relay 1.6.0 RC1' + $nl + $nl +
-              'Host запускает Desktop Commander Remote (latest).' + $nl + $nl +
-              'Закрытие окна закрывает только GUI; Host и Remote продолжают работать.' + $nl +
-              'Повторное открытие через трей восстанавливает состояние и журнал.' + $nl +
-              'Статистику вызовов при необходимости можно подключить повторно в меню «Аккаунт».'
-        }else{
-            $helpText = 'RDC Relay 1.6.0 RC1' + $nl + $nl +
-              'Режим проверки: Desktop Commander Remote не подключён.' + $nl +
-              'Закрытие окна закрывает только GUI; Host продолжает работать.' + $nl +
-              'Повторное открытие через трей восстанавливает состояние и журнал.'
-        }
-        # Locale is presentation-only: translate complete mode-specific help content
-        # after choosing the existing trusted Owner mode, never by Host/IPC text.
-        $helpKey=if($script:ownerObservedMode){'help.owner.observed'
-        }elseif($script:ownerManagedMode){'help.owner.managed'}else{'help.owner.fake'}
-        $helpText=(Get-RdcOwnerDialogText $helpKey $helpText).Replace('{nl}',$nl)
-        # Diagnostics belong in About, not the compact RC1 footer.
-        $helpPid=if([int]$script:ownerRemotePid -gt 0){[string][int]$script:ownerRemotePid}else{'—'}
-        $helpText += $nl + $nl + 'PID Remote: ' + $helpPid
-    }
-    if ($OwnerGui) {
-        [void](Show-RdcOwnerHelp $helpText)
+        $windows=''
+        try{
+            foreach($line in [RdcOwnerEnvironmentDiagnostics]::ObserveSystem()){
+                if($line -cmatch '\Awindows_version=([0-9]{1,10}(\.[0-9]{1,10}){2}) native_arch=(unknown|x86|x64|arm64|arm) host_bits=(32|64)\z'){$windows=$Matches[1];break}
+            }
+        }catch{}
+        $report=Get-RdcOwnerDiagnosticReport $script:ownerDiagnosticSnapshot $appVersion $windows ([bool]$gpuDivider) ([DateTime]::UtcNow)
+        [void](Show-RdcOwnerHelp $report.Display $report.Export)
     }else{
         [Windows.Forms.MessageBox]::Show(
             $helpText,

@@ -20,13 +20,13 @@ public sealed class RdcOwnerRemoteState {
  int observedPid=0;
  int activeToolCalls=0;
  DateTime lastToolMarkerUtc=DateTime.MinValue,activityHoldUntilUtc=DateTime.MinValue;
- DateTime lastToolCompletedUtc=DateTime.MinValue;
+ DateTime lastToolCompletedUtc=DateTime.MinValue,lastToolSuccessUtc=DateTime.MinValue;
  double activityGapEwmaSeconds=3.0,activityHoldSeconds=10.0;
  const double ActivityMinHoldSeconds=10.0,ActivityMaxHoldSeconds=30.0;
  bool toolFault=false;
  void ResetToolActivity(){
   activeToolCalls=0;lastToolMarkerUtc=DateTime.MinValue;
-  activityHoldUntilUtc=DateTime.MinValue;lastToolCompletedUtc=DateTime.MinValue;
+  activityHoldUntilUtc=DateTime.MinValue;lastToolCompletedUtc=DateTime.MinValue;lastToolSuccessUtc=DateTime.MinValue;
   activityGapEwmaSeconds=3.0;activityHoldSeconds=ActivityMinHoldSeconds;
   toolFault=false;
  }
@@ -48,6 +48,7 @@ public sealed class RdcOwnerRemoteState {
    activeToolCalls=Math.Min(64,activeToolCalls+1);lastToolMarkerUtc=now;
    activityHoldUntilUtc=DateTime.MinValue;
   }else if(marker.StartsWith("Remote tool completed",StringComparison.Ordinal)){
+   if(sourceIsReal&&observedAlive)lastToolSuccessUtc=now;
    activeToolCalls=Math.Max(0,activeToolCalls-1);lastToolMarkerUtc=now;
    if(activeToolCalls==0){
     lastToolCompletedUtc=now;
@@ -254,6 +255,7 @@ public sealed class RdcOwnerRemoteState {
     {"transportReady",state=="Ready"?(managedMode?"MANAGED_READY":sourceIsReal?"OBSERVED_READY":"FAKE_READY"):"not_connected"},
     {"authState",state=="AuthPending"?(managedMode?"MANAGED_AUTH":sourceIsReal?"OBSERVED_AUTH":"FAKE_AUTH"):"unavailable"},
     {"toolActivity",CurrentToolActivity()},{"toolFault",toolFault},{"state",state},{"status",status},
+    {"lastToolSuccessUtcTicks",sourceIsReal&&observedAlive?lastToolSuccessUtc.Ticks:0L},
     {"logStreamEpoch",epoch},{"logCursor",cursor},{"missed",missed},
     {"tail",tail.ToArray()},{"diagnostics",diagnostics.ToArray()},
     {"revision",revision},{"canStop",managedMode&&observedAlive},

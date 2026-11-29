@@ -541,6 +541,7 @@ function Start-RdcOwnerGui {
  $script:ownerLastShownToolActivity=''
  $script:ownerRemoteBornTicks=0
  $script:ownerLastSnapshotUtcTicks=0
+ $script:ownerDiagnosticSnapshot=$null
  $script:ownerRemotePid=0
  $script:ownerLastUptimeText=''
  $script:ownerQuotaAccount=''
@@ -826,6 +827,7 @@ function Start-RdcOwnerGui {
        Render-CompactLog
       }
      }
+     $script:ownerDiagnosticSnapshot=New-RdcOwnerDiagnosticSnapshot $remoteSnapshot ([string]$snapshot.remoteMode) ([DateTime]::UtcNow)
      $script:ownerNextVerb='GET_EVENTS'
       # Show the exact existing About+Journal dialog after a verified
       # Host tray request. The sequence blocks repeats from every poll.
@@ -876,6 +878,7 @@ function Start-RdcOwnerGui {
      $script:ownerNextVerb='GET_SNAPSHOT'
     }else{throw ('RC1_BAD_OR_DENIED_REPLY_'+[string]$reply.code)}
    }catch{
+    $script:ownerDiagnosticSnapshot=$null
     $script:ownerQuotaAccount=''
     $script:ownerQuotaNextCheckUtc=[DateTime]::MinValue
     $script:ownerNextVerb='GET_SNAPSHOT'

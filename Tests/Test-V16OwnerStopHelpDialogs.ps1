@@ -15,7 +15,7 @@ Check ($errors.Count -eq 0) 'production GUI source parses'
 foreach($name in @('Get-RdcOwnerDialogText','New-RdcOwnerAccountSwitchDialog',
  'New-RdcOwnerStopDialog','Show-RdcOwnerStopConfirmation',
  'New-RdcOwnerReconnectDialog','Show-RdcOwnerReconnectConfirmation',
- 'New-RdcOwnerHelpDialog','Show-RdcOwnerHelp')){
+ 'New-RdcOwnerHelpDialog','Show-RdcOwnerHelp','Get-RdcOwnerDiagnosticReport')){
  $fn=$ast.Find({param($n)
   $n -is [Management.Automation.Language.FunctionDefinitionAst] -and
   $n.Name -ceq $name
@@ -267,13 +267,15 @@ if($helpHandler){
  $nl=[Environment]::NewLine
  $appVersion='1.6.0 RC1'
  $script:capturedHelp=''
- function Show-RdcOwnerHelp {param([string]$content)
+ function Show-RdcOwnerHelp {param([string]$content,[string]$copyReport)
   $script:capturedHelp=$content
+  $script:capturedExport=$copyReport
   return [Windows.Forms.DialogResult]::OK
  }
  Show-RdcAbout
-  Check ($script:capturedHelp.Contains('Host запускает Desktop Commander Remote (latest).') -and
-   $script:capturedHelp.Contains('PID Remote: —')) 'existing managed-Host Help content and diagnostics preserved'
+  Check ($script:capturedHelp.Contains('PID Remote: Неизвестно') -and
+   $script:capturedExport.Contains('Версия RDC Relay: 1.6.0 RC1') -and
+   -not $script:capturedExport.Contains('PID Remote:')) 'About reports unknown without a fresh authenticated snapshot; PID local only'
 }
 Write-Output ('RC1_OWNER_STOP_HELP_DIALOGS_PASS='+$pass+' FAIL='+$fail)
 if($fail){exit 1}
