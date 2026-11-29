@@ -208,14 +208,13 @@ $now=[DateTime]::new(2026,11,29,12,34,56,[DateTimeKind]::Utc)
 $remote=@{state='Ready';processAlive='observed_alive';transportReady='MANAGED_READY';toolActivity='idle';processPid=987654;status='PRIVATE_STATUS';tail=@('PRIVATE_LOG');user='PRIVATE_EMAIL';deviceId='PRIVATE_ID'}
 $header='   - Version:      0.3.4'
 $snap=New-RdcOwnerDiagnosticSnapshot $remote 'MANAGED_OWNER_RC1' $now $header
-Check ($snap.Count -eq 8 -and $snap.RemoteVersion -ceq '0.3.4' -and $snap.Pid -eq 987654) 'only eight bounded snapshot fields; actual startup version'
+Check ($snap.Count -eq 10 -and $snap.RemoteVersion -ceq '0.3.4' -and $snap.Pid -eq 987654) 'only ten bounded snapshot fields; actual startup version'
 $script:diagCatalog=$en
 $report=Get-RdcOwnerDiagnosticReport $snap '1.6.0' 'Windows 11 25H2 (26200.9974)' $false $now
 $expected=[string]::Join([Environment]::NewLine,[string[]]@(
- 'RDC Relay version: 1.6.0','Windows: Windows 11 25H2 (26200.9974)','Host: Running',
- 'Snapshot time: 2026-11-29 12:34:56 UTC','Mode: Host-managed','Remote version: 0.3.4',
- 'Remote process: Running','Connection: Connected','Authorization: Confirmed','Activity: Idle'))
-Check ($report.Export -ceq $expected -and $report.Display -ceq ($expected+[Environment]::NewLine+'PID Remote: 987654') -and $report.Rows.Count -eq 11) 'exact compact report; PID local'
+ 'RDC Relay version: 1.6.0','Windows: Windows 11 25H2 (26200.9974)','Remote version: 0.3.4',
+ 'Host: Running','Mode: Host-managed','Remote status: Running','Connection: Connected','Authorization: Confirmed','Activity: Waiting','Snapshot time: 2026-11-29 12:34:56 UTC'))
+Check ($report.Export -ceq $expected -and $report.Display -ceq ($expected.Replace('Remote status: Running','Remote status: Running'+[Environment]::NewLine+'PID Remote: 987654')) -and $report.Rows.Count -eq 11) 'exact compact report; PID local'
 Check ($report.Export -cnotmatch '987654|PRIVATE_|PID Remote:|Requested|Ownership|Transport evidence|Divider|Last observed') 'export excludes private and redundant telemetry'
 Check (@($report.Rows|Where-Object {$_.Label -ceq 'Authorization' -and $_.Tone -ceq 'good'}).Count -eq 1) 'confirmed auth positive semantic color'
 $script:diagCatalog=$ru
@@ -224,7 +223,7 @@ Check ($rr.Export.Contains('Авторизация: Подтверждена') -
 $script:diagCatalog=$en
 foreach($when in @($now.AddSeconds(5.001),$now.AddSeconds(-1))){
  $stale=Get-RdcOwnerDiagnosticReport $snap '1.6.0' '' $false $when
- Check ($stale.Export.Contains('Host: Unknown') -and $stale.Export.Contains('Connection: Unknown') -and $stale.Display.EndsWith('PID Remote: Unknown')) 'expired or future evidence unknown'
+ Check ($stale.Export.Contains('Host: Unknown') -and $stale.Export.Contains('Connection: Unknown') -and $stale.Display.Contains('PID Remote: Unknown')) 'expired or future evidence unknown'
 }
 $remote.state='AuthPending';$remote.transportReady='not_connected'
 $pending=Get-RdcOwnerDiagnosticReport (New-RdcOwnerDiagnosticSnapshot $remote 'MANAGED_OWNER_RC1' $now $header) '1.6.0' '' $false $now
@@ -238,6 +237,17 @@ foreach($badHeader in @('   - Version: 0.3.4 PRIVATE',('   - Version: 0.3.4'+[En
 }
 $fake=New-RdcOwnerDiagnosticSnapshot $remote 'FAKE_ONLY_RC1' $now $header
 Check (!$fake.RemoteVersion -and !$fake.Pid -and $fake.State -ceq 'Unknown') 'fake session not actual version or PID'
+$remote.state='Reconnecting';$remote.ownership='Owned';$remote.status='Remote channel unconfirmed; awaiting new connectivity evidence';$remote.transportReady='not_connected';$remote.toolActivity='hold'
+$q=Get-RdcOwnerDiagnosticReport (New-RdcOwnerDiagnosticSnapshot $remote 'MANAGED_OWNER_RC1' $now $header $true) '1.6.0' '' $false $now
+Check ($q.Export.Contains('Connection: Connected') -and $q.Export.Contains('Authorization: Confirmed') -and $q.Export.Contains('Activity: Waiting')) 'quiet lease preserves connected presentation and prior account evidence'
+$q=Get-RdcOwnerDiagnosticReport (New-RdcOwnerDiagnosticSnapshot $remote 'MANAGED_OWNER_RC1' $now $header $false) '1.6.0' '' $false $now
+Check ($q.Export.Contains('Connection: Connected') -and $q.Export.Contains('Authorization: Unknown')) 'quiet transport alone does not grant auth'
+$remote.status='Remote status update failed'
+$q=Get-RdcOwnerDiagnosticReport (New-RdcOwnerDiagnosticSnapshot $remote 'MANAGED_OWNER_RC1' $now $header $true) '1.6.0' '' $false $now
+Check ($q.Export.Contains('Connection: Reconnecting') -and $q.Export.Contains('Authorization: Unknown')) 'real recovery remains distinct from quiet timeout'
+$remote.state='Fault'
+$q=Get-RdcOwnerDiagnosticReport (New-RdcOwnerDiagnosticSnapshot $remote 'MANAGED_OWNER_RC1' $now $header $true) '1.6.0' '' $false $now
+Check ($q.Export.Contains('Connection: Fault') -and $q.Export.Contains('Authorization: Unknown')) 'real fault overrides account and quiet display'
 $os=Get-RdcOwnerWindowsVersion
 Check ($os -cmatch '\AWindows (10|11|[0-9]{1,3}\.[0-9]{1,3})( [0-9]{2}H[12])? \([0-9]{4,9}(\.[0-9]{1,9})?\)\z') 'real local Windows metadata available without Host assembly'
 

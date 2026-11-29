@@ -94,7 +94,7 @@ public static class RdcHelpButtonMouseTest {
 }
 foreach($name in @('Get-RdcOwnerDialogText','Get-RdcOwnerJournalText','Write-RdcOwnerJournalTxtFile',
  'Save-RdcOwnerJournalTxt','New-RdcOwnerJournalDialog',
- 'Show-RdcOwnerJournal','New-RdcOwnerHelpDialog','New-RdcOwnerDiagnosticSnapshot','Get-RdcOwnerDiagnosticReport','Get-RdcOwnerWindowsVersion')){
+ 'Show-RdcOwnerJournal','New-RdcOwnerHelpDialog','New-RdcOwnerDiagnosticSnapshot','Get-RdcOwnerDiagnosticReport','Get-RdcOwnerWindowsVersion','Update-RdcOwnerHelpDiagnostics')){
  $fn=$ast.Find({param($n)
   $n -is [Management.Automation.Language.FunctionDefinitionAst] -and
   $n.Name -ceq $name
@@ -499,9 +499,21 @@ try{
  $layout=$copyHelp.Controls['rc1-help-layout'];$layout.PerformLayout()
  $footer=$layout.GetControlFromPosition(0,2);$footer.PerformLayout()
  $journal=$footer.GetControlFromPosition(0,0);$close=$footer.GetControlFromPosition(2,0)
- $grid=$layout.GetControlFromPosition(0,1);$grid.PerformLayout()
+ $frame=$layout.GetControlFromPosition(0,1);$frame.PerformLayout()
+ $grid=$frame.GetControlFromPosition(0,1);$grid.PerformLayout()
  Check ($grid.ColumnCount -eq 2 -and $grid.RowCount -eq 11 -and $grid.GetControlFromPosition(1,8).TextAlign -eq [Drawing.ContentAlignment]::MiddleRight -and $grid.GetControlFromPosition(1,8).Text -ceq 'Confirmed') 'diagnostic rows right aligned and auth shown explicitly'
  Check ($footer.ColumnCount -eq 3 -and $journal.Right -le $copy.Left -and ($copy.Left-$journal.Right) -le 18 -and $copy.Right -le $close.Left -and $close.Right -le $footer.ClientSize.Width -and $copyHelp.AcceptButton -eq $close) 'all three diagnostic dialog actions fit without overlap; Close stays default'
+ Check ($frame.GetControlFromPosition(0,0).Height -eq 1 -and $frame.GetControlFromPosition(0,2).Height -eq 1 -and $grid.BackColor.ToArgb() -eq [Drawing.Color]::FromArgb(18,20,23).ToArgb()) 'dark diagnostic surface bracketed by two thin rails'
+ $heights=@($grid.GetRowHeights())
+ Check (($heights|Measure-Object -Maximum).Maximum-($heights|Measure-Object -Minimum).Minimum -le 1) 'all diagnostic row heights equal within one pixel'
+ $fixture.state='Reconnecting';$fixture.status='Remote channel unconfirmed; awaiting new connectivity evidence';$fixture.transportReady='not_connected';$fixture.toolActivity='hold'
+ $next=Get-RdcOwnerDiagnosticReport (New-RdcOwnerDiagnosticSnapshot $fixture 'MANAGED_OWNER_RC1' ([DateTime]::UtcNow) '   - Version: 0.3.4' $true) '1.6.0' 'Windows 11 25H2 (26200.9974)' $false ([DateTime]::UtcNow)
+ Update-RdcOwnerHelpDiagnostics $copyHelp $next
+ Check ($grid.GetControlFromPosition(1,7).Text -ceq 'Connected' -and $grid.GetControlFromPosition(1,8).Text -ceq 'Confirmed' -and $copy.Tag -ceq $next.Export) 'live update preserves quiet state and refreshes exact copy payload'
+ $fixture.state='Ready';$fixture.status='SECRET_SENTINEL';$fixture.transportReady='MANAGED_READY';$fixture.toolActivity='idle'
+ $expired=Get-RdcOwnerDiagnosticReport $null '1.6.0' '' $false ([DateTime]::UtcNow)
+ Update-RdcOwnerHelpDiagnostics $copyHelp $expired
+ Check ($grid.GetControlFromPosition(1,7).Text -ceq 'Unknown' -and $copy.Tag -ceq $expired.Export -and !$copy.Tag.Contains('17531')) 'open dialog drops stale evidence and copy updates together'
 }finally{$copyHelp.Dispose()}
 $script:ownerDiagnosticSnapshot.Received=$now.AddMinutes(-1)
 Show-RdcAbout
