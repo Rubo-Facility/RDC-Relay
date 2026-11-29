@@ -7731,7 +7731,7 @@ function New-RdcOwnerHelpDialog([string]$content,[string]$copyReport='',$diagnos
         [void]$body.ColumnStyles.Add([Windows.Forms.ColumnStyle]::new([Windows.Forms.SizeType]::Percent,56))
         for($i=0;$i -lt $diagnosticRows.Count;$i++){
             $row=$diagnosticRows[$i]
-            [void]$body.RowStyles.Add([Windows.Forms.RowStyle]::new([Windows.Forms.SizeType]::Percent,(100.0/$diagnosticRows.Count)))
+            [void]$body.RowStyles.Add([Windows.Forms.RowStyle]::new([Windows.Forms.SizeType]::Absolute,26))
             $label=New-Object Windows.Forms.Label
             $label.Text=[string]$row.Label
             $label.Dock='Fill';$label.TextAlign='MiddleLeft'
@@ -7755,6 +7755,24 @@ function New-RdcOwnerHelpDialog([string]$content,[string]$copyReport='',$diagnos
             [void]$body.Controls.Add($label,0,$i)
             [void]$body.Controls.Add($value,1,$i)
         }
+        # Absolute rows avoid WinForms assigning the accumulated percentage
+        # rounding remainder to the final row. Distribute remaining pixels evenly.
+        $body.Add_SizeChanged({
+            param($sender,$e)
+            $count=$sender.RowCount
+            if($count -le 0 -or $sender.RowStyles.Count -ne $count){return}
+            $available=$sender.ClientSize.Height-$sender.Padding.Vertical
+            $minimum=[Math]::Max(1,$sender.Font.Height+4)
+            $base=[Math]::Max($minimum,[int][Math]::Floor($available/[double]$count))
+            $extra=[Math]::Max(0,$available-$base*$count)
+            $sender.SuspendLayout()
+            try{
+                for($r=0;$r -lt $count;$r++){
+                    $height=$base+$(if($r -lt $extra){1}else{0})
+                    if($sender.RowStyles[$r].Height -ne $height){$sender.RowStyles[$r].Height=$height}
+                }
+            }finally{$sender.ResumeLayout($true)}
+        })
     }
     if($diagnosticRows){
         $frame=New-Object Windows.Forms.TableLayoutPanel
