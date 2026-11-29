@@ -1,5 +1,8 @@
-﻿param([Parameter(Mandatory=$true)][string]$Package,[Parameter(Mandatory=$true)][string]$ExpectedVersion,[Parameter(Mandatory=$true)][string]$ExpectedSetupSha256)
+﻿param([Parameter(Mandatory=$true)][string]$Package,[Parameter(Mandatory=$true)][string]$Portable,[Parameter(Mandatory=$true)][string]$ExpectedVersion,[Parameter(Mandatory=$true)][string]$ExpectedSetupSha256,[Parameter(Mandatory=$true)][string]$ExpectedPortableSha256)
 $ErrorActionPreference='Stop'
+. (Join-Path $PSScriptRoot 'Read-RdcPublicArtifactIntegrity.ps1')
+$artifact=Read-RdcPublicArtifactIntegrity -Package $Package -Portable $Portable -ExpectedVersion $ExpectedVersion -ExpectedSetupSha256 $ExpectedSetupSha256 -ExpectedPortableSha256 $ExpectedPortableSha256
+$Package=[IO.Path]::GetFullPath($Package)
 $pass=0
 function Check([bool]$ok,[string]$label){if(!$ok){throw ('FAIL '+$label)};$script:pass++;'PASS '+$label}
 . (Join-Path $PSScriptRoot 'Read-RdcTestSetupIdentity.ps1')
