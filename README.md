@@ -19,6 +19,20 @@
 - **Управление из системного трея** — быстрый доступ к основным функциям.
 - **Информативное журналирование** — преобразование технического потока событий Remote в компактный читаемый журнал с сохранением доступа к исходным логам.
 
+## Интерфейс
+
+<p align="center">
+  <a href="Assets/README/MainWindow.ru.png"><img src="Assets/README/MainWindow.ru.png" alt="Главное окно RDC Relay с активным подключением" width="720"></a>
+</p>
+
+<p align="center"><em>Главное окно — состояние подключения, журнал событий и остаток вызовов.</em></p>
+
+<p align="center">
+  <a href="Assets/README/TrayMenu.ru.png"><img src="Assets/README/TrayMenu.ru.png" alt="Контекстное меню RDC Relay в системном трее" width="360"></a>
+</p>
+
+<p align="center"><em>Управление из системного трея.</em></p>
+
 ## Установка
 
 Актуальная версия RDC Relay доступна в разделе [Releases](https://github.com/Rubo-Facility/RDC-Relay/releases) в двух вариантах:

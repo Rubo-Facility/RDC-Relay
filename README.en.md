@@ -19,6 +19,20 @@ It provides background management of Remote and monitors the state of the MCP co
 - **System tray controls** — quick access to essential functions.
 - **Informative logging** — turn the technical Remote event stream into a compact, readable journal while retaining access to the original logs.
 
+## Interface
+
+<p align="center">
+  <a href="Assets/README/MainWindow.en.png"><img src="Assets/README/MainWindow.en.png" alt="RDC Relay main window with an active connection" width="720"></a>
+</p>
+
+<p align="center"><em>Main window — connection status, activity journal and remaining calls.</em></p>
+
+<p align="center">
+  <a href="Assets/README/TrayMenu.en.png"><img src="Assets/README/TrayMenu.en.png" alt="RDC Relay system tray context menu" width="360"></a>
+</p>
+
+<p align="center"><em>System tray controls.</em></p>
+
 ## Installation
 
 The latest version of RDC Relay is available in [Releases](https://github.com/Rubo-Facility/RDC-Relay/releases) in two formats:
