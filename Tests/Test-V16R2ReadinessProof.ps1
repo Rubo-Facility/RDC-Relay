@@ -131,6 +131,7 @@ try{
  Check ((GetPrivate $reader.Runtime 'managedReadyEvidenceUtc') -eq [DateTime]::MinValue -and $reader.Runtime.ActiveManagedAccount -eq '' -and $reader.Runtime.QuotaManagedAccount -eq 'fixture@example.org') 'delivery does not grant technical Ready or new consent; existing same-account quota permitted'
  $reader=OwnedCase 'targeted receipt after explicit auth expiry' ("Channel closed"+[char]10+"Remote session expired and could not be renewed."+[char]10+$receipt+[char]10) 'Ready' $now 'Fault' 3
  Check ($reader.Runtime.QuotaManagedAccount -eq '') 'authentication failure never recovers quota via receipt'
+ Check ($reader.State.Snapshot().status -ceq 'Remote session expired' -and $reader.State.Snapshot().toolActivity -ceq 'idle' -and (GetPrivate $reader.Runtime 'managedAuthFailure') -ceq 'Remote session expired') 'terminal expiry retains distinct cause and suppresses stale activity'
  $renewed='   - '+[char]0x2705+' Remote session restored after a transient sign-out'
  $renewMethod=([RdcOwnerRuntime]).GetMethod('HasRecentManagedRenewal',$instanceFlags)
  $reader=OwnedCase 'channel loss followed by official session restoration' ('Channel closed'+[char]10+$renewed+[char]10) 'Ready' $now 'Fault' 2
@@ -140,7 +141,6 @@ try{
  Check (-not [bool]$renewMethod.Invoke($reader.Runtime,@([DateTime]::UtcNow))) 'terminal auth overrides late refresh success'
  $reader=OwnedCase 'native transient session restore and channel recovery' ('Channel closed'+[char]10+$renewed+[char]10+$receipt+[char]10) 'Ready' $now 'Reconnecting' 3
  Check ($reader.State.Snapshot().status -ceq 'Remote channel unconfirmed; awaiting new connectivity evidence' -and [bool]$renewMethod.Invoke($reader.Runtime,@([DateTime]::UtcNow)) -and (GetPrivate $reader.Runtime 'managedReadyEvidenceUtc') -eq [DateTime]::MinValue) 'targeted delivery restores existing quiet presentation without synthetic Ready'
- Check ($reader.State.Snapshot().status -ceq 'Remote session expired' -and $reader.State.Snapshot().toolActivity -ceq 'idle' -and (GetPrivate $reader.Runtime 'managedAuthFailure') -ceq 'Remote session expired') 'terminal expiry retains distinct cause and suppresses stale activity'
  $reader=OwnedCase 'terminal auth expiry survives upstream offline and restart hint' ("Remote session expired and could not be renewed."+[char]10+"This device is now offline for remote calls; local tools still work."+[char]10+"Restart the terminal running Desktop Commander to reconnect."+[char]10+"Channel closed"+[char]10+"Desktop Commander Remote is connected"+[char]10+$receipt+[char]10) 'Ready' $now 'Fault' 5
  Check ($reader.State.Snapshot().status -ceq 'Remote session expired' -and $reader.Runtime.ActiveManagedAccount -eq '' -and $reader.Runtime.QuotaManagedAccount -eq '' -and (GetPrivate $reader.Runtime 'managedReadyEvidenceUtc') -eq [DateTime]::MinValue) 'same-generation stale Ready and later channel messages cannot erase terminal auth hold'
  $reader=OwnedCase 'exact decorated startup authorization timeout' (" - ❌ Device startup failed: Authorization timeout - user did not authorize within the time limit"+[char]10+"Channel closed"+[char]10) 'AuthPending' ([DateTime]::MinValue) 'Fault' 2
