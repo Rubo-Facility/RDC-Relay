@@ -827,14 +827,15 @@ function Start-RdcOwnerGui {
        Render-CompactLog
       }
      }
-     $script:ownerDiagnosticSnapshot=New-RdcOwnerDiagnosticSnapshot $remoteSnapshot ([string]$snapshot.remoteMode) ([DateTime]::UtcNow) ([string]$snapshot.remoteStartupHeader)
+     $script:ownerDiagnosticSnapshot=New-RdcOwnerDiagnosticSnapshot $remoteSnapshot ([string]$snapshot.remoteMode) ([DateTime]::UtcNow) ([string]$snapshot.remoteStartupHeader) ($snapshot.quotaAccountEligible -is [bool] -and $snapshot.quotaAccountEligible)
      $script:ownerNextVerb='GET_EVENTS'
       # Show the exact existing About+Journal dialog after a verified
       # Host tray request. The sequence blocks repeats from every poll.
       $trayHelpSeq=[int]$snapshot.trayHelpSequence
       if($trayHelpSeq -gt 0 -and $trayHelpSeq -ne $script:ownerTrayHelpSeenSequence){
        $script:ownerTrayHelpSeenSequence=$trayHelpSeq
-       Show-RdcAbout
+       # Defer modal opening until this IPC reply is fully consumed.
+       [void]$form.BeginInvoke([Action]{if(!$form.IsDisposed -and !$script:ownerAboutOpen){Show-RdcAbout}})
       }
     }elseif([string]$reply.type -eq 'EVENT_BATCH'){
      $eventData=$reply.payload
