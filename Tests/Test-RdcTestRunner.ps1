@@ -56,9 +56,9 @@ try{
     # executing a project test. Independently assert the approved plan size,
     # grouping, Fast prefix and mandatory last recovery gate.
     $rows=@([regex]::Matches([IO.File]::ReadAllText($runner),"@\{Name='(Test-[A-Za-z0-9_-]+\.ps1)';Marker='([A-Z0-9_]+)';Group='([A-Za-z]+)';Timeout=\d+\}"))
-    Check ($rows.Count -eq 51) 'reviewed Full plan size'
+    Check ($rows.Count -eq 54) 'reviewed Full plan size'
     $fullNames=@($rows|ForEach-Object{$_.Groups[1].Value})
-    Check (@($fullNames|Select-Object -Unique).Count -eq 51 -and ($fullNames[0..4] -join '|') -ceq ($names -join '|')) 'no duplicate names and Fast prefix retained'
+    Check (@($fullNames|Select-Object -Unique).Count -eq 54 -and ($fullNames[0..4] -join '|') -ceq ($names -join '|')) 'no duplicate names and Fast prefix retained'
     Check ($fullNames[-1] -ceq 'Test-V16FreshIntentRecovery.ps1') 'required recovery gate present'
     foreach($row in $rows){
       $name=$row.Groups[1].Value;$marker=$row.Groups[2].Value
@@ -68,7 +68,7 @@ try{
     $raw=& $exe -NoProfile -NonInteractive -File (Join-Path $scripts 'Invoke-RdcTests.ps1') -Profile Full -MaxSuiteSeconds 10
     $code=$LASTEXITCODE
     $full=($raw -join [Environment]::NewLine)|ConvertFrom-Json
-    Check ($code -eq 0 -and $full.Overall -ceq 'PASS' -and $full.Passed -eq 51 -and $full.PlannedSuites -eq 51 -and !$full.Failed -and !$full.NotChecked) 'Full runs all required fixture suites'
+    Check ($code -eq 0 -and $full.Overall -ceq 'PASS' -and $full.Passed -eq 54 -and $full.PlannedSuites -eq 54 -and !$full.Failed -and !$full.NotChecked) 'Full runs all required fixture suites'
     Check (($full.Suites.Suite -join '|') -ceq ($fullNames -join '|')) 'Full exact order'
     Check ($full.Scope -ceq 'SOURCE_AND_ISOLATED_FIXTURES' -and !$full.ReleaseQualified -and $full.DeferredReleaseGates.Count -eq 7 -and @($full.DeferredReleaseGates|Where-Object Status -ne 'NOT CHECKED').Count -eq 0) 'Full never claims release or deferred gate qualification'
     Check ($full.Suites[-1].Group -ceq 'ReleaseSource') 'group metadata'

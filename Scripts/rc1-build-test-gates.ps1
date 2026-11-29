@@ -46,7 +46,7 @@ function Invoke-RdcBuildTestGate {
  if(![IO.File]::Exists($reportPath) -or (Get-Item -LiteralPath $reportPath).Length -gt 1MB){throw 'RDC_BUILD_GATE_REPORT_MISSING'}
  $persisted=Get-Content -LiteralPath $reportPath -Raw -Encoding UTF8|ConvertFrom-Json -ErrorAction Stop
  if(($persisted|ConvertTo-Json -Depth 8 -Compress) -cne ($report|ConvertTo-Json -Depth 8 -Compress)){throw 'RDC_BUILD_GATE_REPORT_MISMATCH'}
- $expected=if($Profile -eq 'Full'){51}else{56}
+ $expected=if($Profile -eq 'Full'){54}else{59}
  $expectedScope=if($Profile -eq 'Full'){'SOURCE_AND_ISOLATED_FIXTURES'}else{'SOURCE_AND_EXACT_PUBLIC_ARTIFACTS'}
  $seen=New-Object 'Collections.Generic.HashSet[string]' ([StringComparer]::OrdinalIgnoreCase)
  if($report.AutomaticOverall -cne 'PASS' -or $report.Scope -cne $expectedScope -or $report.PlannedSuites -ne $expected -or

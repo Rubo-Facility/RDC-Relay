@@ -2499,7 +2499,10 @@ void RefreshTrayMenu(){
   }
   else if(field=="deviceName" && managedDeviceName!=value){managedDeviceName=value;changed=true;}
   else if(field=="deviceId" && managedDeviceId!=value){ClearManagedDeliveryRecovery();managedQuotaIdleAccount="";managedDeviceId=value;changed=true;}
-  if(changed)remoteSupervisor.NoteHostEvent("Owned Remote identity metadata received: "+field);
+  if(changed){
+   if(field=="user"||field=="deviceId")managedSessionRenewedUtc=DateTime.MinValue;
+   remoteSupervisor.NoteHostEvent("Owned Remote identity metadata received: "+field);
+  }
  }
  // Only top-level status lines from the pinned Remote constitute health
  // evidence. A tool result or JSON payload containing "Presence tracked" is
@@ -2691,6 +2694,7 @@ void RefreshTrayMenu(){
   Append("remote","targeted call delivered after channel loss; fresh Ready still unconfirmed");
  }
  void MarkManagedReadinessUnconfirmed(string detail,bool fault){
+  if(detail.StartsWith("Remote log ",StringComparison.Ordinal))managedSessionRenewedUtc=DateTime.MinValue;
   ClearManagedDeliveryRecovery();
   if(detail!="Remote channel unconfirmed; awaiting new connectivity evidence")managedStatusWriteDebugFingerprint="";
   if(managedState!="Ready"&&!(managedState=="Reconnecting"&&
@@ -2744,8 +2748,7 @@ void RefreshTrayMenu(){
   }
   if(managedRecoveryExitEligible){
    managedRecoveryExitEligible=false;
-   CrashRecovery.Schedule(now);
-   PublishRecoveryStatus();
+   if(CrashRecovery.Schedule(now)||CrashRecovery.Exhausted)PublishRecoveryStatus();
   }
   if(!CrashRecovery.Take(now))return;
   Append("remote","automatic recovery attempt "+CrashRecovery.Attempts.ToString(System.Globalization.CultureInfo.InvariantCulture)+" of 5 starting");
@@ -2881,6 +2884,12 @@ void RefreshTrayMenu(){
      // v0.3.4 emits adjacent debug and public messages for one failed online write.
      // Retain the first, even across chunks; a standalone public message is valid.
      string statusLine=RemoteStatusText(cleanLine);
+     // A failed refresh can be transient. Invalidate only the previous
+     // renewal observation, never infer a terminal authorization failure.
+     if(HasRemoteStatus(statusLine,"[DEBUG] Manual token refresh failed:")||
+        HasRemoteStatus(statusLine,"[DEBUG] Manual token refresh threw:")||
+        HasRemoteStatus(statusLine,"[DEBUG] Session restore failed:"))
+      managedSessionRenewedUtc=DateTime.MinValue;
      string publicFailure=StatusWriteFingerprint(statusLine,"Failed to update device status:");
      bool duplicateStatusWrite=!String.IsNullOrEmpty(publicFailure)&&
       String.Equals(managedStatusWriteDebugFingerprint,publicFailure,StringComparison.Ordinal);

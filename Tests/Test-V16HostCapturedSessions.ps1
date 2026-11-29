@@ -91,6 +91,43 @@ try{
  [void](Call-Host StopManagedRemote @())
  [void]$advance.Invoke($runtime,[object[]]@([long]2000,$launch))
  Check ($script:recoveryLaunches -eq 0 -and $state.Snapshot()['status'] -ceq 'Host-owned Remote stopped') 'explicit Stop cancels pending recovery without another launch'
+ # Complete all five admitted starts with actual synthetic captured Jobs.
+ # The launch seam never calls the real npx/WMI/preflight path.
+ [IO.File]::WriteAllText($fake,"@echo off"+[Environment]::NewLine+'echo Desktop Commander Remote is connected'+[Environment]::NewLine+'ping.exe -n 2 127.0.0.1 > NUL'+[Environment]::NewLine+'exit /b 9'+[Environment]::NewLine)
+ [void](Call-Host StartManagedCapture @($fake,$logs))
+ Check (Wait-State 'Ready') 'second incident has verified Ready'
+ function Wait-CrashFinalized {
+  $watch=[Diagnostics.Stopwatch]::StartNew()
+  do {
+   [void](Call-Host RefreshManagedRemote @())
+   if(!(Get-Field 'managedProcess').Running -and $null -eq (Get-Field 'managedLogSessions')){return $true}
+   Start-Sleep -Milliseconds 20
+  }while($watch.ElapsedMilliseconds -lt 5000)
+  return $false
+ }
+ Check (Wait-CrashFinalized) 'second incident fully exits and drains'
+ $script:recoveryLaunches=0
+ $launch=[Action]{
+  $script:recoveryLaunches++
+  [void](Call-Host StartManagedCapture @($fake,$logs))
+ }
+ [IO.File]::WriteAllText($fake,"@echo off"+[Environment]::NewLine+'exit /b 9'+[Environment]::NewLine)
+ $clock=[long]3000
+ $i=0
+ foreach($delay in @(5,15,30,60,120)){
+  $i++
+  [void]$advance.Invoke($runtime,[object[]]@($clock,$launch))
+  Check ($state.Snapshot()['status'] -ceq ('Automatic recovery attempt '+$i+' of 5 pending')) ('real owned incident schedules attempt '+$i)
+  [void]$advance.Invoke($runtime,[object[]]@([long]($clock+$delay-1),$launch))
+  Check ($script:recoveryLaunches -eq ($i-1)) ('no early launch '+$i)
+  $clock+=$delay
+  [void]$advance.Invoke($runtime,[object[]]@($clock,$launch))
+  Check ($script:recoveryLaunches -eq $i -and (Wait-CrashFinalized)) ('one inert captured Job launched and finalized for attempt '+$i)
+ }
+ [void]$advance.Invoke($runtime,[object[]]@($clock,$launch))
+ [void]$advance.Invoke($runtime,[object[]]@([long]($clock+1000),$launch))
+ Check ($script:recoveryLaunches -eq 5 -and $state.Snapshot()['status'] -ceq 'Automatic recovery exhausted; start Remote manually') 'real Host incident exhausts budget without sixth start'
+ [void](Call-Host StopManagedRemote @())
  $first=Read-Previous
  $failedText=[IO.File]::ReadAllText($failed)
  [IO.File]::WriteAllText($fake,"@echo off"+[Environment]::NewLine+'echo Desktop Commander Remote is connected'+[Environment]::NewLine+'echo second-session'+[Environment]::NewLine+'ping.exe -n 30 127.0.0.1 > NUL'+[Environment]::NewLine)

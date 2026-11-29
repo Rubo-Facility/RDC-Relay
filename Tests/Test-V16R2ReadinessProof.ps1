@@ -137,6 +137,8 @@ try{
  $reader=OwnedCase 'channel loss followed by official session restoration' ('Channel closed'+[char]10+$renewed+[char]10) 'Ready' $now 'Fault' 2
  Check ([bool]$renewMethod.Invoke($reader.Runtime,@([DateTime]::UtcNow)) -and $reader.Runtime.ActiveManagedAccount -eq '' -and (GetPrivate $reader.Runtime 'managedReadyEvidenceUtc') -eq [DateTime]::MinValue) 'session restore is independent of channel and grants no quota or Ready'
  Check (-not [bool]$renewMethod.Invoke($reader.Runtime,@([DateTime]::UtcNow.AddMinutes(3)))) 'renewal observation expires'
+ $reader=OwnedCase 'successful refresh then transient refresh failure' ('[DEBUG] Manual token refresh ok'+[char]10+'[DEBUG] Manual token refresh failed: fixture'+[char]10) 'Ready' $now 'Ready' 1
+ Check (-not [bool]$renewMethod.Invoke($reader.Runtime,@([DateTime]::UtcNow)) -and [string]::IsNullOrEmpty((GetPrivate $reader.Runtime 'managedAuthFailure'))) 'transient refresh failure invalidates renewal evidence without terminal auth hold or transport change'
  $reader=OwnedCase 'renewal followed by terminal auth expiry' ($renewed+[char]10+'Remote session expired and could not be renewed.'+[char]10+'[DEBUG] Manual token refresh ok'+[char]10) 'Ready' $now 'Fault' 2
  Check (-not [bool]$renewMethod.Invoke($reader.Runtime,@([DateTime]::UtcNow))) 'terminal auth overrides late refresh success'
  $reader=OwnedCase 'native transient session restore and channel recovery' ('Channel closed'+[char]10+$renewed+[char]10+$receipt+[char]10) 'Ready' $now 'Reconnecting' 3

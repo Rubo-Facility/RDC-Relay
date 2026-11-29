@@ -37,6 +37,8 @@ $fastPlan=@(
 $fullPlan=@($fastPlan)+@(
     @{Name='Test-V16ReadyLossFailClosed.ps1';Marker='RC1_READY_LOSS_FAIL_CLOSED';Group='Core';Timeout=30},
     @{Name='Test-V16CrashRecoveryPolicy.ps1';Marker='RDC_CRASH_RECOVERY';Group='Core';Timeout=30},
+    @{Name='Test-V16R2ReadinessProof.ps1';Marker='RC1_R2_READINESS_PROOF';Group='Core';Timeout=30},
+    @{Name='Test-V16HostCapturedSessions.ps1';Marker='RDC_HOST_LOG';Group='Core';Timeout=45},
     @{Name='Test-V16R3ObserverBufferedLines.ps1';Marker='RC1_R3_BUFFERED_LINES';Group='Core';Timeout=30},
     @{Name='Test-V16R3ObserverStreamAfterFailure.ps1';Marker='RC1_R3_PARTIAL_STREAM';Group='Core';Timeout=30},
     @{Name='Test-V16Utf8StreamIntegrity.ps1';Marker='RC1_UTF8_STREAM';Group='Core';Timeout=30},
