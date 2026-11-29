@@ -500,12 +500,28 @@ try{
  $footer=$layout.GetControlFromPosition(0,2);$footer.PerformLayout()
  $journal=$footer.GetControlFromPosition(0,0);$close=$footer.GetControlFromPosition(2,0)
  $frame=$layout.GetControlFromPosition(0,1);$frame.PerformLayout()
- $grid=$frame.GetControlFromPosition(0,1);$grid.PerformLayout()
+ $hostPanel=$frame.GetControlFromPosition(0,1);$hostPanel.PerformLayout()
+ $grid=$hostPanel.Controls['rc1-help-diagnostics'];$grid.PerformLayout()
  Check ($grid.ColumnCount -eq 2 -and $grid.RowCount -eq 11 -and $grid.GetControlFromPosition(1,8).TextAlign -eq [Drawing.ContentAlignment]::MiddleRight -and $grid.GetControlFromPosition(1,8).Text -ceq 'Confirmed') 'diagnostic rows right aligned and auth shown explicitly'
  Check ($footer.ColumnCount -eq 3 -and $journal.Right -le $copy.Left -and ($copy.Left-$journal.Right) -le 18 -and $copy.Right -le $close.Left -and $close.Right -le $footer.ClientSize.Width -and $copyHelp.AcceptButton -eq $close) 'all three diagnostic dialog actions fit without overlap; Close stays default'
  Check ($frame.GetControlFromPosition(0,0).Height -eq 1 -and $frame.GetControlFromPosition(0,2).Height -eq 1 -and $grid.BackColor.ToArgb() -eq [Drawing.Color]::FromArgb(18,20,23).ToArgb()) 'dark diagnostic surface bracketed by two thin rails'
  $heights=@($grid.GetRowHeights())
- Check (($heights|Measure-Object -Maximum).Maximum-($heights|Measure-Object -Minimum).Minimum -le 1) 'all diagnostic row heights equal within one pixel'
+ Check (@($heights|Select-Object -Unique).Count -eq 1) 'all diagnostic row heights exactly equal'
+ # Measure actual label/value rectangles after layout, not just row styles.
+ $originalSize=$copyHelp.ClientSize
+ foreach($delta in @(0,1,5,12,37,0)){
+  $copyHelp.ClientSize=[Drawing.Size]::new($originalSize.Width,$originalSize.Height+$delta)
+  $copyHelp.PerformLayout();$layout.PerformLayout();$frame.PerformLayout();$hostPanel.PerformLayout();$grid.PerformLayout()
+  $pitch=$grid.GetControlFromPosition(0,0).Height
+  $ok=$pitch -gt 0
+  for($i=0;$i -lt $grid.RowCount;$i++){
+   $l=$grid.GetControlFromPosition(0,$i);$v=$grid.GetControlFromPosition(1,$i)
+   $ok=$ok -and $l.Height -eq $pitch -and $v.Height -eq $pitch -and $l.Top -eq ($i*$pitch) -and $v.Top -eq $l.Top
+  }
+  $top=$grid.Top+$grid.GetControlFromPosition(0,0).Top
+  $bottom=$hostPanel.ClientSize.Height-($grid.Top+$grid.GetControlFromPosition(0,($grid.RowCount-1)).Bottom)
+  Check ($ok -and [Math]::Abs($top-$bottom) -le 1 -and $top -ge 8 -and $bottom -ge 8) ('equal actual row pitch and balanced outer text gutters at height delta '+$delta+' (top='+$top+' bottom='+$bottom+')')
+ }
  $fixture.state='Reconnecting';$fixture.status='Remote channel unconfirmed; awaiting new connectivity evidence';$fixture.transportReady='not_connected';$fixture.toolActivity='hold'
  $next=Get-RdcOwnerDiagnosticReport (New-RdcOwnerDiagnosticSnapshot $fixture 'MANAGED_OWNER_RC1' ([DateTime]::UtcNow) '   - Version: 0.3.4' $true) '1.6.0' 'Windows 11 25H2 (26200.9974)' $false ([DateTime]::UtcNow)
  Update-RdcOwnerHelpDiagnostics $copyHelp $next

@@ -7720,12 +7720,12 @@ function New-RdcOwnerHelpDialog([string]$content,[string]$copyReport='',$diagnos
         $body.Dispose()
         $body=New-Object Windows.Forms.TableLayoutPanel
         $body.Name='rc1-help-diagnostics'
-        $body.Dock=[Windows.Forms.DockStyle]::Fill
+        $body.Dock=[Windows.Forms.DockStyle]::None
         $body.Margin=[Windows.Forms.Padding]::new(0)
-        $body.Padding=[Windows.Forms.Padding]::new(24,10,24,10)
+        $body.Padding=[Windows.Forms.Padding]::new(24,0,24,0)
         $body.ColumnCount=2
         $body.RowCount=$diagnosticRows.Count
-        $body.AutoScroll=$true
+        $body.AutoScroll=$false
         $body.BackColor=[Drawing.Color]::FromArgb(18,20,23)
         [void]$body.ColumnStyles.Add([Windows.Forms.ColumnStyle]::new([Windows.Forms.SizeType]::Percent,44))
         [void]$body.ColumnStyles.Add([Windows.Forms.ColumnStyle]::new([Windows.Forms.SizeType]::Percent,56))
@@ -7755,24 +7755,37 @@ function New-RdcOwnerHelpDialog([string]$content,[string]$copyReport='',$diagnos
             [void]$body.Controls.Add($label,0,$i)
             [void]$body.Controls.Add($value,1,$i)
         }
-        # Absolute rows avoid WinForms assigning the accumulated percentage
-        # rounding remainder to the final row. Distribute remaining pixels evenly.
-        $body.Add_SizeChanged({
+        # Keep one exact row pitch. Absorb all rounding remainder in the
+        # two outer gutters, never inside the first or last text row.
+        $textHost=New-Object Windows.Forms.Panel
+        $textHost.Name='rc1-help-diagnostic-host'
+        $textHost.Dock='Fill';$textHost.Margin=[Windows.Forms.Padding]::new(0)
+        $textHost.BackColor=$body.BackColor
+        $textHost.AutoScroll=$true
+        [void]$textHost.Controls.Add($body)
+        $fitRows={
             param($sender,$e)
-            $count=$sender.RowCount
-            if($count -le 0 -or $sender.RowStyles.Count -ne $count){return}
-            $available=$sender.ClientSize.Height-$sender.Padding.Vertical
-            $minimum=[Math]::Max(1,$sender.Font.Height+4)
-            $base=[Math]::Max($minimum,[int][Math]::Floor($available/[double]$count))
-            $extra=[Math]::Max(0,$available-$base*$count)
-            $sender.SuspendLayout()
+            $grid=$sender.Controls['rc1-help-diagnostics']
+            if(!$grid -or $grid.RowCount -le 0){return}
+            $count=$grid.RowCount
+            $gutter=[Math]::Max(8,[int][Math]::Round($grid.Font.Height*10.0/18.0))
+            $available=$sender.ClientSize.Height
+            $pitch=[Math]::Max($grid.Font.Height+4,[int][Math]::Floor(($available-2*$gutter)/[double]$count))
+            $height=$pitch*$count
+            $top=[Math]::Max($gutter,[int][Math]::Floor(($available-$height)/2.0))
+            $grid.SuspendLayout()
             try{
                 for($r=0;$r -lt $count;$r++){
-                    $height=$base+$(if($r -lt $extra){1}else{0})
-                    if($sender.RowStyles[$r].Height -ne $height){$sender.RowStyles[$r].Height=$height}
+                    if($grid.RowStyles[$r].Height -ne $pitch){$grid.RowStyles[$r].Height=$pitch}
                 }
-            }finally{$sender.ResumeLayout($true)}
-        })
+                $grid.SetBounds(0,$top,$sender.ClientSize.Width,$height)
+            }finally{$grid.ResumeLayout($true)}
+            $sender.AutoScrollMinSize=[Drawing.Size]::new(0,$height+2*$gutter)
+        }
+        $textHost.Add_SizeChanged($fitRows)
+        $textHost.Add_FontChanged($fitRows)
+        $textHost.Add_HandleCreated($fitRows)
+        & $fitRows $textHost ([EventArgs]::Empty)
     }
     if($diagnosticRows){
         $frame=New-Object Windows.Forms.TableLayoutPanel
@@ -7788,7 +7801,7 @@ function New-RdcOwnerHelpDialog([string]$content,[string]$copyReport='',$diagnos
             $rail.BackColor=if([Windows.Forms.SystemInformation]::HighContrast){[Drawing.SystemColors]::WindowText}else{[Drawing.Color]::FromArgb(123,95,162)}
             [void]$frame.Controls.Add($rail,0,$i)
         }
-        [void]$frame.Controls.Add($body,0,1)
+        [void]$frame.Controls.Add($textHost,0,1)
         [void]$layout.Controls.Add($frame,0,1)
     }else{[void]$layout.Controls.Add($body,0,1)}
 
