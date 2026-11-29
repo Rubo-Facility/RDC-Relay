@@ -37,7 +37,43 @@ try{
  Check ([RdcUiLanguage]::ReadPreference($path) -ceq 'en-US') 'valid choice recovers from malformed preference'
  $ru=[RdcUiLanguage]::LoadResources($sourceRoot,'ru-RU')
  $en=[RdcUiLanguage]::LoadResources($sourceRoot,'en-US')
- Check ($ru.Count -ge 93 -and $ru.Count -eq $en.Count) 'both integration resource catalogs load with matching base and extension keys'
+ # One catalog gate: key sets, resource loader, placeholders and literal binding coverage.
+ # Source scanning includes dynamic-key assignments when their values are quoted literals.
+ # It does not claim full coverage of computed keys or actual UI rendering.
+ Check ($ru.Count -gt 0 -and $en.Count -gt 0) 'both production resource catalogs load'
+ $missingRu=@($en.Keys|Where-Object{-not $ru.ContainsKey($_)})
+ $missingEn=@($ru.Keys|Where-Object{-not $en.ContainsKey($_)})
+ Check ($missingRu.Count -eq 0 -and $missingEn.Count -eq 0) ('exact locale key parity; missing RU='+($missingRu -join ',')+' EN='+($missingEn -join ','))
+ $formatIssues=New-Object 'System.Collections.Generic.List[string]'
+ $pattern='\{[A-Za-z][A-Za-z0-9_]*\}|\{\d+(?::[^{}]+)?\}'
+ foreach($key in $ru.Keys){
+  if(-not $en.ContainsKey($key)){continue}
+  $r=[string]$ru[$key];$e=[string]$en[$key]
+  $rp=@([regex]::Matches($r,$pattern)|ForEach-Object{$_.Value}|Sort-Object -CaseSensitive)
+  $ep=@([regex]::Matches($e,$pattern)|ForEach-Object{$_.Value}|Sort-Object -CaseSensitive)
+  if([string]::IsNullOrWhiteSpace($r) -or [string]::IsNullOrWhiteSpace($e) -or
+     ($rp -join '|') -cne ($ep -join '|') -or
+     $r.StartsWith(' ') -ne $e.StartsWith(' ') -or $r.EndsWith(' ') -ne $e.EndsWith(' ') -or
+     [regex]::Matches($r,'\n').Count -ne [regex]::Matches($e,'\n').Count){
+    $formatIssues.Add($key)
+  }
+ }
+ Check ($formatIssues.Count -eq 0) ('locale values, placeholder multiplicity, edge spaces and newlines; invalid='+($formatIssues -join ','))
+ $bindingFiles=@('rc1-owner-gui.ps1','remote-window.ps1','RdcOwnerRuntime.cs','RdcUiLanguage.cs','update-notice.ps1')
+ $literalPattern='[''"]((?:update|journal|tray|gui|installer|owner|legacy|settings|dialog|help)\.[a-zA-Z][a-zA-Z0-9]*(?:\.[a-zA-Z][a-zA-Z0-9]*)*)[''"]'
+ $used=New-Object 'System.Collections.Generic.HashSet[string]' ([StringComparer]::Ordinal)
+ foreach($file in $bindingFiles){
+  $sourceText=[IO.File]::ReadAllText((Join-Path $sourceRoot $file),[Text.Encoding]::UTF8)
+  foreach($match in [regex]::Matches($sourceText,$literalPattern)){
+   $key=$match.Groups[1].Value
+   if($key -ceq 'update.ps1'){continue} # module filename, not a translation key
+   [void]$used.Add($key)
+  }
+ }
+ $missing=@($used|Where-Object{-not $ru.ContainsKey($_) -or -not $en.ContainsKey($_)}|Sort-Object -CaseSensitive)
+ Check ($used.Count -gt 0 -and $missing.Count -eq 0) ('all '+$used.Count+' current literal UI binding keys exist in both catalogs; missing='+($missing -join ','))
+ $machine=@('Remote Connection','START','STOP','GET_SNAPSHOT','GET_EVENTS','REMOTE_ACTION','OPEN_EXTERNAL','AuthPending','Ready')
+ Check (@($machine|Where-Object{$ru.ContainsKey($_) -or $en.ContainsKey($_)}).Count -eq 0) 'invariant machine values are not translation keys'
  Check ([RdcUiLanguage]::Text($en,'tray.menu.start','Запустить') -ceq 'Start' -and
   [RdcUiLanguage]::Text($ru,'tray.menu.start','X') -ceq 'Запустить') 'fixed UI keys produce correct English and Russian labels'
  Check ([RdcUiLanguage]::Text($en,'missing.translation.key','Русский резерв') -ceq 'Русский резерв') 'missing key falls back to Russian without an exception'
@@ -78,6 +114,75 @@ try{
 }finally{
  if([IO.Directory]::Exists($testRoot)){[IO.Directory]::Delete($testRoot,$true)}
 }
+
+# Consolidated startup fallback and transient action presentation contracts.
+$src=$sourceRoot
+$gui=[IO.File]::ReadAllText((Join-Path $src 'rc1-owner-gui.ps1'),[Text.Encoding]::UTF8)
+$renderer=[IO.File]::ReadAllText((Join-Path $src 'remote-window.ps1'),[Text.Encoding]::UTF8)
+$keys=@(
+ 'owner.fallback.status.connecting','owner.fallback.status.authenticating',
+ 'owner.fallback.status.reconnecting','owner.fallback.status.connectionFault',
+ 'owner.fallback.status.disconnected','owner.fallback.status.unknown',
+ 'owner.fallback.status.online','owner.fallback.value.notReported',
+ 'owner.fallback.value.notStarted','owner.fallback.ownership.managed',
+ 'owner.fallback.ownership.adopted','owner.fallback.proof.receivedMarker',
+ 'owner.fallback.proof.unconfirmed','owner.fallback.label.status',
+ 'owner.fallback.label.user','owner.fallback.label.deviceName',
+ 'owner.fallback.label.deviceId','owner.fallback.label.process',
+ 'owner.fallback.label.ownership'
+)
+foreach($key in $keys){
+ Check ($gui.Contains(("Get-RdcOwnerUiText '"+$key+"'")) -and
+  $ru.ContainsKey($key) -and $en.ContainsKey($key) -and
+  -not [String]::IsNullOrWhiteSpace($ru[$key]) -and
+  -not [String]::IsNullOrWhiteSpace($en[$key])) ('source uses both locale values for '+$key)
+}
+Check (-not $gui.Contains("Get-RdcOwnerUiText 'owner.fallback.status.connected'") -and
+ $gui.Contains("Get-RdcOwnerUiText 'owner.fallback.status.online'")) 'Connected is intentionally represented by the Online display key'
+Check ($gui.Contains("'Ready' {'Connected'}") -and
+ $gui.Contains("'Fault' {'Connection fault'}") -and
+ $gui.Contains('switch -CaseSensitive ($safeState)')) 'original validated Host codes select the display-only state label'
+Check ($gui.Contains("'Remote Connection'") -and
+ $renderer.Contains('const string marker = "Remote Connection";') -and
+ $renderer.Contains('StyleStartupBanner(Color leftColor, Color rightColor)')) 'protected banner styling marker is byte-identical'
+Check ($gui.Contains('$safeOriginalHeader=$candidateHeader.TrimEnd()') -and
+ $gui.Contains('$candidateHeader -cnotmatch') -and
+ $gui.Contains('if($safeOriginalHeader){')) 'actual safe vendor header remains unmodified'
+foreach($lang in @($ru,$en)){
+ Check ($lang['owner.fallback.label.status'].EndsWith(' ') -and
+  $lang['owner.fallback.label.user'].EndsWith(' ') -and
+  $lang['owner.fallback.label.ownership'].EndsWith(' ')) 'language-specific labels preserve separators'
+}
+Check ($gui.Contains('$script:ownerLastShownRevision=-1') -and
+ $gui.Contains('$script:ownerLastShownRemoteRevision=-1') -and
+ $gui.Contains('if($script:ownerRealMode){')) 'locale change prompts fallback refresh using next normal Host snapshot'
+Check ($en['owner.fallback.status.online'] -ceq 'Online' -and
+ $ru['owner.fallback.status.online'] -cne 'Online') 'English/Russian Online display differs while status code remains invariant'
+
+Check ($en['owner.initial.fakeName'] -ceq 'Test mode' -and
+ $en['owner.runtime.notConnected'] -ceq 'Remote NOT connected | RC1') 'English fake-only GUI clearly identifies disconnected test mode'
+Check ($en['owner.error.hostDetail'].Contains('stopping is prohibited') -and
+ $en['owner.error.navigationDetail'].Contains('Remote was not changed')) 'English IPC/nav failures preserve safety guidance'
+Check ($ru['owner.error.actionDetail'].Contains('{action}') -and
+ $en['owner.error.actionDetail'].Contains('{action}')) 'denied-action label accepts only one named placeholder'
+$code=[IO.File]::ReadAllText((Join-Path $src 'rc1-owner-gui.ps1'),[Text.Encoding]::UTF8)
+Check ($code.Contains("switch -CaseSensitive ([string]$"+'script:ownerRequestedAction)') -and
+ $code.Contains("'START' {(Get-RdcOwnerUiText") -and $code.Contains("'STOP' {(Get-RdcOwnerUiText") -and
+ $code.Contains("'RECONNECT' {(Get-RdcOwnerUiText") -and
+ $code.Contains("'SWITCH_ACCOUNT' {(Get-RdcOwnerUiText")) 'action denial displays only allowlisted action names'
+Check (-not $code.Contains("'Host не подтвердил '+$"+'script:ownerRequestedAction') -and
+ $code.Contains("Get-RdcOwnerUiText 'owner.action.unknown'")) 'unrecognized IPC action never echoed in translated GUI'
+Check ($code.Contains("Get-RdcOwnerUiText 'owner.error.hostDetail'") -and
+ $code.Contains('$script:ownerCanStop=$false') -and
+ $code.Contains('$script:ownerLastSafePresentation=$null')) 'IPC failure keeps stop disabled and invalidates safe display cache'
+Check ($code.Contains("Get-RdcOwnerUiText 'owner.initial.fakeEvent'") -and
+ $code.Contains("Get-RdcOwnerUiText 'owner.initial.managedEvent'") -and
+ $code.Contains("Get-RdcOwnerUiText 'owner.initial.observedEvent'")) 'all three initial GUI activity messages are locale-backed'
+$original=[IO.File]::ReadAllText((Join-Path $src 'remote-window.ps1'),[Text.Encoding]::UTF8)
+Check ($original.Contains("Get-RdcOwnerDialogText 'owner.progress.switchName'") -and
+ $original.Contains('$script:ownerQueuedAction='+ "'SWITCH_ACCOUNT'") -and
+ $original.Contains('if ($answer -ne [Windows.Forms.DialogResult]::Yes) { return }')) 'translated account transition retains explicit Yes requirement'
+
 Write-Output ('RC1_OWNER_LANGUAGE_PASS='+$pass+' FAIL='+$fail)
 if($fail){exit 1}
 exit 0
