@@ -26,6 +26,18 @@ try{
  $newest=NewRun 1
  $release=NewRun 60 Release $false
  $full=NewRun 60 Full $false
+ $ordinaryFull=NewRun 60 Full $false
+ $j=Get-Content -LiteralPath $ordinaryFull.Summary -Raw|ConvertFrom-Json
+ $j|Add-Member -NotePropertyName RetentionProtected -NotePropertyValue $false
+ [IO.File]::WriteAllText($ordinaryFull.Summary,($j|ConvertTo-Json -Depth 4))
+ [IO.File]::SetLastWriteTimeUtc($ordinaryFull.Summary,$now.AddDays(-60))
+ $ordinaryFull.Digest=(Get-FileHash -LiteralPath $ordinaryFull.Summary).Hash
+ $pinned=NewRun 60 Fast
+ $j=Get-Content -LiteralPath $pinned.Summary -Raw|ConvertFrom-Json
+ $j|Add-Member -NotePropertyName RetentionProtected -NotePropertyValue $true
+ [IO.File]::WriteAllText($pinned.Summary,($j|ConvertTo-Json -Depth 4))
+ [IO.File]::SetLastWriteTimeUtc($pinned.Summary,$now.AddDays(-60))
+ $pinned.Digest=(Get-FileHash -LiteralPath $pinned.Summary).Hash
  $unresolved=NewRun 60 Fast $true 'TIMEOUT_PID_123'
  $active=NewRun 60
  [IO.File]::Delete($active.Summary)
@@ -34,9 +46,9 @@ try{
  $bad=NewRun 60
  [IO.File]::WriteAllText($bad.Summary,'invalid JSON')
  $r=Invoke-RdcTestLogRetention -Root $root -Budget 1000 -Days 30 -Keep 2 -Now $now
- Check ($r.RemovedFiles -eq 1 -and $r.RemovedBytes -eq 20 -and ![IO.File]::Exists($old.Log)) 'age removes only old ordinary log'
+ Check ($r.RemovedFiles -eq 2 -and $r.RemovedBytes -eq 40 -and ![IO.File]::Exists($old.Log) -and ![IO.File]::Exists($ordinaryFull.Log)) 'age removes only old ordinary log'
  Check ([IO.File]::Exists($mid.Log) -and [IO.File]::Exists($recent.Log) -and [IO.File]::Exists($newest.Log)) 'recent ordinary runs retained'
- Check ([IO.File]::Exists($release.Log) -and [IO.File]::Exists($full.Log)) 'Release and clean Full protected'
+ Check ([IO.File]::Exists($release.Log) -and [IO.File]::Exists($full.Log) -and [IO.File]::Exists($pinned.Log)) 'Release and clean Full protected'
  Check ([IO.File]::Exists($unresolved.Log) -and [IO.File]::Exists($active.Log)) 'unresolved and incomplete runs protected'
  Check ([IO.File]::Exists($unknown.Log) -and [IO.File]::Exists($bad.Log) -and $r.SkippedRuns -eq 3) 'unknown and malformed runs fail closed'
  Check ((Get-FileHash -LiteralPath $old.Summary).Hash -ceq $old.Digest) 'summary bytes preserved'
@@ -54,7 +66,7 @@ try{
  Check ($r.RemovedFiles -eq 1 -and ![IO.File]::Exists($locked.Log)) 'released log eligible'
  $lock=[IO.File]::Open((Join-Path $root '.retention.lock'),[IO.FileMode]::Open,[IO.FileAccess]::ReadWrite,[IO.FileShare]::None)
  try{$r=Invoke-RdcTestLogRetention -Root $root -Now $now;Check ($r.Status -ceq 'SKIPPED_LOCK' -and !$r.RemovedFiles) 'concurrent cleaner refused'}finally{$lock.Dispose()}
- foreach($x in @($old,$mid,$recent,$newest,$release,$full,$unresolved,$locked)){
+ foreach($x in @($old,$mid,$recent,$newest,$release,$full,$ordinaryFull,$pinned,$unresolved,$locked)){
   Check ((Get-FileHash -LiteralPath $x.Summary).Hash -ceq $x.Digest) 'summary unchanged across cleanup'
  }
  $success=$true
