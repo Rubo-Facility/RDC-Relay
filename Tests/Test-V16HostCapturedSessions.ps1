@@ -128,6 +128,36 @@ try{
  [void]$advance.Invoke($runtime,[object[]]@([long]($clock+1000),$launch))
  Check ($script:recoveryLaunches -eq 5 -and $state.Snapshot()['status'] -ceq 'Automatic recovery exhausted; start Remote manually') 'real Host incident exhausts budget without sixth start'
  [void](Call-Host StopManagedRemote @())
+ # EOF review regression: exact same inert job, differing only at final
+ # physical line. PowerShell writes bytes directly without implicit LF.
+ $emit=Join-Path $root 'emit-tail.ps1'
+ $payload=Join-Path $root 'tail.bin'
+ [IO.File]::WriteAllText($emit,'$b=[IO.File]::ReadAllBytes((Join-Path $PSScriptRoot ''tail.bin''));$o=[Console]::OpenStandardOutput();$o.Write($b,0,$b.Length);$o.Flush();exit 9')
+ $terminal='Remote session expired and could not be renewed.'
+ $utf8=New-Object Text.UTF8Encoding($false)
+ $variants=@(
+  @{Name='LF';Bytes=$utf8.GetBytes($terminal+[char]10);Terminal=$true},
+  @{Name='no LF';Bytes=$utf8.GetBytes($terminal);Terminal=$true},
+  @{Name='truncated text';Bytes=$utf8.GetBytes('Remote session expired and could not be');Terminal=$false},
+  @{Name='incomplete UTF8';Bytes=[byte[]]@(0xE2,0x82);Terminal=$false},
+  @{Name='positive tail';Bytes=$utf8.GetBytes('Desktop Commander Remote is connected');Terminal=$false}
+ )
+ foreach($v in $variants){
+  [IO.File]::WriteAllBytes($payload,$v.Bytes)
+  [IO.File]::WriteAllText($fake,"@echo off"+[Environment]::NewLine+'echo Desktop Commander Remote is connected'+[Environment]::NewLine+'ping.exe -n 2 127.0.0.1 > NUL'+[Environment]::NewLine+'powershell.exe -NoProfile -NonInteractive -File "'+$emit+'"'+[Environment]::NewLine+'exit /b 9'+[Environment]::NewLine)
+  [void](Call-Host StartManagedCapture @($fake,$logs))
+  Check (Wait-State 'Ready') ('EOF fixture first reaches live Ready '+$v.Name)
+  # Do not refresh until the entire private Job is dead.
+  $job=Get-Field 'managedProcess';$watch=[Diagnostics.Stopwatch]::StartNew()
+  while($job.Running -and $watch.ElapsedMilliseconds -lt 5000){Start-Sleep -Milliseconds 20}
+  Check (Wait-CrashFinalized) ('EOF fixture exits and finalizes '+$v.Name)
+  $script:recoveryLaunches=0;$clock=[long]7000
+  [void]$advance.Invoke($runtime,[object[]]@($clock,$launch))
+  [void]$advance.Invoke($runtime,[object[]]@([long]($clock+1000),$launch))
+  $report=$state.Snapshot()
+  Check ($script:recoveryLaunches -eq 0 -and $report.state -ceq 'Fault' -and $report.transportReady -ceq 'not_connected' -and $(if($v.Terminal){$report.status -ceq 'Remote session expired'}else{$report.status -ceq 'Automatic recovery blocked; start Remote manually'})) ('EOF never schedules an automatic start '+$v.Name)
+  [void](Call-Host StopManagedRemote @())
+ }
  # The next independently started session crashes. The eligible normal
  # restart then enters native authorization (simulated by inert output).
  [IO.File]::WriteAllText($fake,"@echo off"+[Environment]::NewLine+'echo Desktop Commander Remote is connected'+[Environment]::NewLine+'ping.exe -n 2 127.0.0.1 > NUL'+[Environment]::NewLine+'exit /b 9'+[Environment]::NewLine)

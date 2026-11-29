@@ -28,6 +28,26 @@ Check (!$p.ObserveReady(3070,$false) -and !$p.ObserveReady(3071,$true) -and !$p.
 Check ($p.ObserveReady(3131,$true) -and $p.Attempts -eq 0 -and !$p.Pending) '60 continuous seconds of verified Ready resets incident'
 $p.Schedule(4000)|Out-Null;$p.Take(4005)|Out-Null;$p.Block()
 Check ($p.Exhausted -and !$p.Schedule(5000) -and !$p.Take(5000)) 'blocked preflight cannot loop'
+# Exercise the exact classifier and automatic admission gate without WMI,
+# production process enumeration, or any launch. Live owned Job exclusion
+# is independently covered in Test-V16HostCapturedSessions.ps1.
+$static=[Reflection.BindingFlags]'Static,NonPublic'
+$classify=[RdcOwnerRuntime].GetMethod('ClassifyExternalRemoteCandidate',$static)
+$require=[RdcOwnerRuntime].GetMethod('RequireAutomaticRemoteAbsence',$static)
+foreach($row in @(
+ @{Name='RDC Relay.exe';Line=$null;Result='Absent';Allow=$true;Label='own Host not a Remote candidate'},
+ @{Name='node.exe';Line='node.exe desktop-commander remote';Result='Present';Allow=$false;Label='external Remote'},
+ @{Name='CMD.EXE';Line='cmd.exe /c npm run fixture';Result='Absent';Allow=$true;Label='known unrelated shell'},
+ @{Name='node.exe';Line='node.exe unrelated-app.js';Result='Absent';Allow=$true;Label='known unrelated Node'},
+ @{Name='node.exe';Line=$null;Result='Unknown';Allow=$false;Label='missing Node command line'},
+ @{Name='cmd.exe';Line='  ';Result='Unknown';Allow=$false;Label='blank shell command line'},
+ @{Name=$null;Line=$null;Result='Unknown';Allow=$false;Label='incomplete candidate row'}
+)){
+ $evidence=$classify.Invoke($null,[object[]]@($row.Name,$row.Line))
+ $allowed=$true
+ try{[void]$require.Invoke($null,[object[]]@($evidence))}catch{$allowed=$false}
+ Check ($evidence.ToString() -ceq $row.Result -and $allowed -eq $row.Allow) $row.Label
+}
 'RDC_CRASH_RECOVERY_PASS='+$pass+' FAIL='+$fail
 if($fail){exit 1}
 exit 0

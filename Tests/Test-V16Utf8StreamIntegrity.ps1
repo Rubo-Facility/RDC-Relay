@@ -58,6 +58,21 @@ if($sourceType){
  $decoder.Reset()
  $reset=[string[]]$decoder.Feed($sourceBytes,0,$sourceBytes.Length)
  Check ($reset.Count -eq 2 -and $reset[0] -ceq $start) 'owned reset discards incomplete old UTF-8 sequence'
+ # Final capture completion is separate from an ordinary read boundary.
+ $decoder.Reset()
+ $terminal=$utf8.GetBytes('Remote session expired and could not be renewed.')
+ Check (@($decoder.Feed($terminal,0,$terminal.Length)).Count -eq 0) 'unterminated physical line remains buffered while live'
+ $tail=''
+ Check ($decoder.Complete([ref]$tail) -and $tail -ceq 'Remote session expired and could not be renewed.') 'EOF exposes exact complete terminal line'
+ Check ($decoder.Complete([ref]$tail) -and $tail -ceq '') 'EOF completion consumes final line once'
+ $bytes=[byte[]]@(0xE2,0x82)
+ [void]$decoder.Feed($bytes,0,$bytes.Length)
+ Check (!$decoder.Complete([ref]$tail)) 'EOF incomplete UTF-8 is uncertain'
+ [void]$decoder.Feed($utf8.GetBytes('X'*9000),0,9000)
+ Check (!$decoder.Complete([ref]$tail)) 'EOF oversized discarded line is uncertain'
+ $bytes=$utf8.GetBytes("complete"+[char]10)
+ [void]$decoder.Feed($bytes,0,$bytes.Length)
+ Check ($decoder.Complete([ref]$tail) -and $tail -ceq '') 'LF completed stream has no uncertain remainder'
  $journal=New-Object RdcOwnerToolJournal
  $supervisor=New-Object RdcOwnerRemoteState
  $supervisor.EnableManaged()

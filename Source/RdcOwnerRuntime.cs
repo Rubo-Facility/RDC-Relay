@@ -44,6 +44,19 @@ public sealed class RdcOwnerUtf8LogBuffer {
   }
   return lines.ToArray();
  }
+ // Only for a verified completed capture, never an ordinary read boundary.
+ // Flush exposes truncated UTF-8 through the decoder's replacement fallback.
+ // A discarded oversize tail or replacement character is not usable evidence.
+ public bool Complete(out string tail){
+  char[] finalChars=new char[4];
+  int count=decoder.GetChars(new byte[0],0,0,finalChars,0,true);
+  bool valid=!discardUntilNewline&&partial.Length+count<=MaxPhysicalLineChars;
+  if(valid)partial.Append(finalChars,0,count);
+  tail=valid?partial.ToString().TrimEnd('\r'):"";
+  valid=valid&&tail.IndexOf('\uFFFD')<0;
+  Reset();
+  return valid;
+ }
  public void Reset(){
   decoder.Reset();partial.Length=0;discardUntilNewline=false;
  }
@@ -1206,7 +1219,7 @@ public sealed class RdcOwnerRuntime : IDisposable {
  bool managedAuthPendingObserved=false,managedLaunchRollback=false;
  RdcOwnerCrashRecovery managedRecovery;
  RdcOwnerCrashRecovery CrashRecovery {get{if(managedRecovery==null)managedRecovery=new RdcOwnerCrashRecovery();return managedRecovery;}}
- bool managedRecoveryIntent=false,managedRecoveryLaunch=false,managedRecoveryExitEligible=false,managedRecoveryAuthPending=false,managedRecoveryBlocked=false;
+ bool managedRecoveryIntent=false,managedRecoveryLaunch=false,managedRecoveryExitEligible=false,managedRecoveryAuthPending=false,managedRecoveryBlocked=false,managedRecoveryFinalUncertain=false;
  bool RecoveryPending {get{return managedRecovery!=null&&managedRecovery.Pending;}}
  static long RecoveryNow(){return Stopwatch.GetTimestamp()/Stopwatch.Frequency;}
  void CancelManagedRecovery(){
@@ -2052,21 +2065,44 @@ void RefreshTrayMenu(){
    return false;
   }catch{throw new InvalidOperationException("RC1_LEGACY_SHELL_SCAN_UNAVAILABLE");}
  }
- static bool AnotherDesktopCommanderRemote(){
+ // Exact same candidate scope as the existing discovery. Incomplete
+ // command lines are not proof of absence, even in another session: local
+ // account state can be shared. No PID-only exemptions or stop authority.
+ enum ExternalRemotePresence { Absent, Present, Unknown }
+ static ExternalRemotePresence ClassifyExternalRemoteCandidate(string name,string line){
+  if(String.IsNullOrWhiteSpace(name))return ExternalRemotePresence.Unknown;
+  if(!String.Equals(name,"cmd.exe",StringComparison.OrdinalIgnoreCase)&&
+     !String.Equals(name,"node.exe",StringComparison.OrdinalIgnoreCase))return ExternalRemotePresence.Absent;
+  if(String.IsNullOrWhiteSpace(line))return ExternalRemotePresence.Unknown;
+  if(line.IndexOf("desktop-commander",StringComparison.OrdinalIgnoreCase)>=0&&
+     System.Text.RegularExpressions.Regex.IsMatch(line,@"\bremote\b",
+      System.Text.RegularExpressions.RegexOptions.IgnoreCase))return ExternalRemotePresence.Present;
+  return ExternalRemotePresence.Absent;
+ }
+ static ExternalRemotePresence ScanExternalRemote(){
   try{
+   var result=ExternalRemotePresence.Absent;
    using(var search=new ManagementObjectSearcher(
-    "SELECT CommandLine FROM Win32_Process WHERE Name='cmd.exe' OR Name='node.exe'")){
+    "SELECT Name,CommandLine FROM Win32_Process WHERE Name='cmd.exe' OR Name='node.exe'")){
     using(ManagementObjectCollection rows=search.Get()){
      foreach(ManagementBaseObject row in rows){
-      string line=Convert.ToString(row["CommandLine"])??"";
-      if(line.IndexOf("desktop-commander",StringComparison.OrdinalIgnoreCase)>=0 &&
-        System.Text.RegularExpressions.Regex.IsMatch(line,@"\bremote\b",
-         System.Text.RegularExpressions.RegexOptions.IgnoreCase))return true;
+      var evidence=ClassifyExternalRemoteCandidate(row["Name"] as string,row["CommandLine"] as string);
+      if(evidence==ExternalRemotePresence.Present)return evidence;
+      if(evidence==ExternalRemotePresence.Unknown)result=evidence;
      }
     }
    }
-   return false;
+   return result;
   }catch{throw new InvalidOperationException("RC1_EXTERNAL_REMOTE_SCAN_UNAVAILABLE");}
+ }
+ static void RequireAutomaticRemoteAbsence(ExternalRemotePresence evidence){
+  if(evidence==ExternalRemotePresence.Present)
+   throw new InvalidOperationException("RC1_EXISTING_REMOTE_ADOPTED_NO_DUPLICATE");
+  if(evidence!=ExternalRemotePresence.Absent)
+   throw new InvalidOperationException("RC1_EXTERNAL_REMOTE_SCAN_UNAVAILABLE");
+ }
+ static bool AnotherDesktopCommanderRemote(){
+  return ScanExternalRemote()==ExternalRemotePresence.Present;
  }
  void StartManagedRemote(){
   if(!managedMode||observedMode||exitRequested||WindowsEnding||accountLogoutProcess!=null)
@@ -2076,7 +2112,8 @@ void RefreshTrayMenu(){
   if(!managedRecoveryLaunch)CancelManagedRecovery();
   if(AnotherLegacyShell())
    throw new InvalidOperationException("RC1_LEGACY_GUI_STILL_ACTIVE");
-  if(AnotherDesktopCommanderRemote())
+  if(managedRecoveryLaunch)RequireAutomaticRemoteAbsence(ScanExternalRemote());
+  else if(AnotherDesktopCommanderRemote())
    throw new InvalidOperationException("RC1_EXISTING_REMOTE_ADOPTED_NO_DUPLICATE");
   string logRoot=Path.Combine(Path.GetDirectoryName(Path.GetDirectoryName(stateRoot)),"Logs");
   var observations=new List<string>(RdcOwnerEnvironmentDiagnostics.ObserveSystem());
@@ -2109,6 +2146,8 @@ void RefreshTrayMenu(){
    }catch{Append("remote","preflight failure report unavailable");}
    throw;
   }
+  // Recheck after prerequisite observation, immediately before the guarded spawn.
+  if(managedRecoveryLaunch)RequireAutomaticRemoteAbsence(ScanExternalRemote());
   StartManagedCaptureWithDiagnostics(npx,logRoot,observations.ToArray());
  }
  // The production caller has already verified the no-external-Remote gate.
@@ -2139,7 +2178,7 @@ void RefreshTrayMenu(){
    child.StartCaptured(npx,"--yes @wonderwhy-er/desktop-commander@latest remote",sourceRoot);
    managedProcess=child;managedLogSessions=sessions;
    managedAuthFailure="";managedSessionRenewedUtc=DateTime.MinValue;
-   managedRecoveryIntent=true;managedRecoveryExitEligible=false;managedRecoveryAuthPending=false;managedRecoveryBlocked=false;
+   managedRecoveryIntent=true;managedRecoveryExitEligible=false;managedRecoveryAuthPending=false;managedRecoveryBlocked=false;managedRecoveryFinalUncertain=false;
    managedLogPump=new RdcOwnerLogPump(child.ReadCaptured,sink);
    sink=null;sessions=null;
    managedSessionAccepted=false;managedLogFaultReported=false;managedLogFinishFaultReported=false;managedParserFault=false;
@@ -2246,12 +2285,15 @@ void RefreshTrayMenu(){
   managedAttemptSummary=RdcOwnerLogSessions.AttemptDiagnostics("completed",managedSessionAccepted,failureInfo);
   // Capture must be finalized before the incident is eligible for restart.
   bool recoveryEligible=managedRecoveryIntent&&!managedProcess.StopRequested&&!managedLaunchRollback&&
-   !managedRecoveryAuthPending&&String.IsNullOrEmpty(managedAuthFailure)&&
+   !managedRecoveryAuthPending&&!managedRecoveryFinalUncertain&&String.IsNullOrEmpty(managedAuthFailure)&&
    (managedSessionAccepted||CrashRecovery.Attempts>0)&&managedLogPump!=null&&
    managedLogPump.CleanEof&&!managedLogPump.ReadFault&&!managedLogPump.ParserFault&&
    !managedLogPump.StorageFault&&!managedParserFault&&managedLogPump.PendingBytes==0;
   managedLogSessions.FinalizeCurrentWithDiagnostics(failureInfo);managedLogSessions.Dispose();
   managedRecoveryExitEligible=recoveryEligible;
+  if(managedRecoveryIntent&&managedRecoveryFinalUncertain&&!managedRecoveryAuthPending&&String.IsNullOrEmpty(managedAuthFailure)){
+   managedRecoveryBlocked=true;CrashRecovery.Block();
+  }
   managedLogSessions=null;managedLogPump=null;managedSessionAccepted=false;
   managedLogStream.Reset();
  }
@@ -2621,6 +2663,20 @@ void RefreshTrayMenu(){
   managedReadyEvidenceUtc=DateTime.MinValue;managedQuotaIdleAccount="";
   ClearManagedDeliveryRecovery();
  }
+ void ObserveCompletedAuthLine(string raw,bool unterminated){
+  string next,marker=SafeRemoteMarker(ManagedConsoleLine(raw),out next);
+  if(next=="AuthPending")managedRecoveryAuthPending=true;
+  if(IsTerminalManagedAuth(marker)){
+   if(String.IsNullOrEmpty(managedAuthFailure)){
+    RememberManagedAuthFailure(marker);
+    remoteSupervisor.AddSyntheticLogLine(marker);
+   }
+  }else if(unterminated){
+   // A complete-looking but nonterminal suffix may be a truncated message.
+   // Never use it as positive readiness or as permission to restart.
+   managedRecoveryFinalUncertain=true;
+  }
+ }
  void DrainCompletedAuthEvidence(){
   // Existing bounded parser queue (max 4 MiB); no file reopen/network.
   // At most 1 MiB or 30 ms per poll. Defer finalization until drained.
@@ -2628,16 +2684,12 @@ void RefreshTrayMenu(){
   byte[] buffer=new byte[32768];var budget=Stopwatch.StartNew();
   for(int i=0;i<32&&budget.ElapsedMilliseconds<30;i++){
    int n=pump.ReadPending(buffer);if(n==0)break;
-   foreach(string raw in managedLogStream.Feed(buffer,0,n)){
-    string next,marker=SafeRemoteMarker(ManagedConsoleLine(raw),out next);
-    if(next=="AuthPending")managedRecoveryAuthPending=true;
-    if(IsTerminalManagedAuth(marker)&&String.IsNullOrEmpty(managedAuthFailure)){
-     RememberManagedAuthFailure(marker);
-     remoteSupervisor.AddSyntheticLogLine(marker);
-    }
-   }
+   foreach(string raw in managedLogStream.Feed(buffer,0,n))ObserveCompletedAuthLine(raw,false);
   }
   if(pump.PendingBytes>0)throw new IOException("RC1_LOG_DRAIN_PENDING");
+  string tail;
+  if(!managedLogStream.Complete(out tail))managedRecoveryFinalUncertain=true;
+  else if(tail.Length>0)ObserveCompletedAuthLine(tail,true);
  }
  static bool ManagedReadyEvidenceExpired(DateTime nowUtc,DateTime proofUtc){
   return proofUtc==DateTime.MinValue || proofUtc>nowUtc ||
