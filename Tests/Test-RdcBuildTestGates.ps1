@@ -39,7 +39,7 @@ try{
  $names=@($rows|ForEach-Object{$_.Groups[1].Value})
  [IO.File]::WriteAllText((Join-Path $scripts 'names.json'),($names|ConvertTo-Json))
  $runner=@'
-param([string]$Profile,[string]$Package,[string]$Portable,[string]$ExpectedVersion,[string]$ExpectedSetupSha256,[string]$ExpectedPortableSha256,[string]$ExpectedSourceHead)
+param([string]$Profile,[string]$Package,[string]$Portable,[string]$ExpectedVersion,[string]$ExpectedSetupSha256,[string]$ExpectedPortableSha256,[string]$ExpectedSourceHead,[switch]$PreserveEvidence)
 $ErrorActionPreference='Stop'
 $scenario=$env:RDC_BUILD_GATE_FIXTURE_SCENARIO
 $root=Split-Path -Parent $PSScriptRoot
@@ -51,7 +51,7 @@ $release=$Profile -eq 'Release'
 $count=if($release){56}else{51}
 if($release -and ($ExpectedSourceHead -cne $head -or $ExpectedVersion -cne '2.3.4' -or (Get-FileHash -LiteralPath $Portable).Hash -cne $ExpectedPortableSha256 -or (Get-FileHash -LiteralPath (Join-Path $Package 'RDC.Relay.Setup.v2.3.4.exe')).Hash -cne $ExpectedSetupSha256)){throw 'FIXTURE_ARGUMENTS'}
 $report=[ordered]@{
- Schema=3;RunId=$id;Profile=$Profile;Head=$head;Dirty=$false
+ Schema=3;RunId=$id;Profile=$Profile;Head=$head;Dirty=$false;RetentionProtected=[bool]$PreserveEvidence
  Scope=$(if($release){'SOURCE_AND_EXACT_PUBLIC_ARTIFACTS'}else{'SOURCE_AND_ISOLATED_FIXTURES'})
  PlannedSuites=$count;AutomaticOverall='PASS';ArtifactIdentity=$(if($release){[ordered]@{ExpectedSourceHead=$ExpectedSourceHead;Version=$ExpectedVersion;SetupSha256=$ExpectedSetupSha256;PortableSha256=$ExpectedPortableSha256}}else{$null})
  DeferredReleaseGates=@(1..7|ForEach-Object{[ordered]@{Gate=('fixture'+$_);Status='NOT CHECKED'}})
