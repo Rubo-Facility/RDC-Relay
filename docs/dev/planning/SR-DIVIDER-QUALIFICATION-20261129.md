@@ -1,0 +1,19 @@
+# SR-02/03/04 and divider — targeted qualification, 2026-11-29
+
+Programmer 9. Owner authorized targeted qualification and guest installation; explicitly reports earlier versions containing these changes looked and worked well. This is owner visual acceptance of those previously observed versions, not an assertion that the exact current package was visually tested. Windows Sandbox has no usable hardware GPU in this configuration; software fallback only, physical GPU/mixed DPI remain NOT CHECKED.
+
+## Exact source and package results
+
+Clean STARMER retention worktree at 05fc6f3e088a28545ff1e386fdea5a0a0b354b7a, same product source as accepted R09 6d0f1ac9dc2804739bc0fe8105c210b51e926d9e. SR-02/03/04 (351109b), palette (e232b1e) and software fallback (d9b3539) already in ancestry. Source R2 readiness proof 77/77 PASS exit0, divider palette 7/7 PASS exit0, software fallback 38/38 PASS exit0. R2 uses a local dummy npx.cmd with finite sleeping child in its own Job, not actual npm/Remote; confirmed owned Job stopped and fixture removed. Verifies duplicate status-write diagnostics, uncertain versus hard fault, same-account recovery, fresh proof, glyphs and quiet lease activity. Palette/bitmap tests verify base contrast, color parity and software paint, not physical GPU or real mouse motion.
+
+Clean qualification worktree at 6d0f1ac, existing stage RDCRelay-1.6.0-PublicPreflight-4f8d0b6bc447454592e3b59faba60379. Setup SHA256 4C0DF54ABE7DF39D6DBC92CF035FC8DF43AFFD572E5C243FEA90376361232D0A; Portable DA2BFF1E6E5835EA1E3048B231E46F48FB1C739640A940E3789FD9E4D1D4060C. Exact public artifact integrity PASS exit0 (28 payload, 29 embedded, 29 ZIP, 30 stage). Packaged runtime DLL B3DFA7B71C62A0BB83932D1B75B39C6D4D46C86BF7706210E965844F3A911ED1, exact packaged R2 proof 77/77 PASS exit0. No product EXE launched on host.
+
+## Disposable guest attempt
+
+Created a new Windows Sandbox via native wsb CLI, network and vGPU disabled, clipboard disabled, narrowly mapped read-only test inputs and separate result folder. Verified unique session and ExistingLogin command execution; no real Remote, no host policy/installation change. The LowerActivityRail guest test failed to start (PowerShell script execution policy disabled; native guest cmd confirmed mappings work). No component-test result, NOT CHECKED.
+
+Owner then approved actual installation and reported earlier visual acceptance. Copied exact prior qualified Setup into read-only input; guest certutil SHA256 matched above. Guest where node.exe exit1. Normal Setup launch via guest cmd returned native 4551, Device Guard policy denied admission before installer execution. Guest registry read-only reports VerifiedAndReputablePolicyState=1; guest RDC EXE process matches 0. Setup-start evidence SHA256 D1644C6BD27DD1FE5AB2EA71A86D85E95DCEC2ACC6ADF164814B83961EC9F061, SAC state evidence E00CD7706F4AB3D6B8C3F5966C76D2B9259C69DCEEC7B8EDE5FF00A54DEFA201. Guest-only policy was not changed; no execution-policy bypass, no runtime download, no host install. Session left open because owner is observing it. Raw evidence remains local, no session identifiers or private paths committed. Previous guest-only exception in WINDOWS_SANDBOX_QA.md was for a prior disposable session and did not persist into this guest.
+
+## Disposition
+
+Source and compiled runtime targeted checks PASS; exact current guest install/GUI/tray, actual divider drag and physical GPU/mixed DPI NOT CHECKED. Admission attempt BLOCKED by guest policy, not evidence of product defect. Owner's prior-version visual acceptance recorded; no new exact-build visual confirmation fabricated. Supported isolated developer environment with approved guest policy and supported Node runtime is needed for actual guest installation; separate protected public distribution remains a gate. No release GO, no publication/merge, no product code changes. Retention follow-up review remains separate. 
