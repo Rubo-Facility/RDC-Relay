@@ -495,6 +495,11 @@ $copyHelp=New-RdcOwnerHelpDialog $script:capturedHelp $script:capturedExport
 try{
  $copy=$copyHelp.Controls.Find('rc1-help-copy-report',$true)[0]
  Check ($copy.Text -ceq 'Copy report' -and $copy.Tag -ceq $script:capturedExport -and $copy.DialogResult -eq [Windows.Forms.DialogResult]::None) 'explicit Copy report uses only export snapshot, not displayed PID or journal'
+ $copyHelp.PerformLayout()
+ $layout=$copyHelp.Controls['rc1-help-layout'];$layout.PerformLayout()
+ $footer=$layout.GetControlFromPosition(0,2);$footer.PerformLayout()
+ $journal=$footer.GetControlFromPosition(0,0);$close=$footer.GetControlFromPosition(2,0)
+ Check ($footer.ColumnCount -eq 3 -and $journal.Right -le $copy.Left -and $copy.Right -le $close.Left -and $close.Right -le $footer.ClientSize.Width -and $copyHelp.AcceptButton -eq $close) 'all three diagnostic dialog actions fit without overlap; Close stays default'
 }finally{$copyHelp.Dispose()}
 $script:ownerDiagnosticSnapshot.Received=$now.AddMinutes(-1)
 Show-RdcAbout

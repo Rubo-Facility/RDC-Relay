@@ -7773,9 +7773,10 @@ function New-RdcOwnerHelpDialog([string]$content,[string]$copyReport='') {
         [string]$body.Text,$body.Font,
         [Drawing.Size]::new($measureWidth,10000),$textFlags)
     $neededHeight=$layout.Padding.Top+44+$measured.Height+20+52+$layout.Padding.Bottom
+    $maxHelpHeight=if($hasReport){460}else{325}
     $dialog.ClientSize=[Drawing.Size]::new(
         $dialog.ClientSize.Width,
-        [Math]::Max(220,[Math]::Min(325,$neededHeight)))
+        [Math]::Max(220,[Math]::Min($maxHelpHeight,$neededHeight)))
     $dialog.AcceptButton=$close
     $dialog.CancelButton=$close
     $dialog.ActiveControl=$close
