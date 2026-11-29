@@ -1,9 +1,11 @@
-﻿param([Parameter(Mandatory=$true)][string]$Package)
+﻿param([Parameter(Mandatory=$true)][string]$Package,[Parameter(Mandatory=$true)][string]$ExpectedVersion,[Parameter(Mandatory=$true)][string]$ExpectedSetupSha256)
 $ErrorActionPreference='Stop'
 $pass=0
 function Check([bool]$ok,[string]$label){if(!$ok){throw ('FAIL '+$label)};$script:pass++;'PASS '+$label}
-$setup=Join-Path $Package 'RDC.Relay.Setup.v1.6.0.exe'
-$asm=[Reflection.Assembly]::Load([IO.File]::ReadAllBytes($setup))
+. (Join-Path $PSScriptRoot 'Read-RdcTestSetupIdentity.ps1')
+$identity=Read-RdcTestSetupIdentity -Package $Package -ExpectedVersion $ExpectedVersion -ExpectedSetupSha256 $ExpectedSetupSha256
+$Package=[IO.Path]::GetDirectoryName($identity.Path)
+$asm=[Reflection.Assembly]::Load([byte[]]$identity.Bytes)
 $flags=[Reflection.BindingFlags]'Static,NonPublic,Public'
 $meta=$asm.GetType('RdcV16MetadataTransaction',$true)
 $maint=$asm.GetType('RdcV16IntegratedMaintenance',$true)
@@ -22,12 +24,12 @@ try{
  # A real junction in the isolated test folder, never system Desktop.
  New-Item -ItemType Junction -Path $junction -Target $target|Out-Null
  try{Check (Refuse $meta 'Safe' @((Join-Path $junction 'RDC Relay.lnk')) 'V16_METADATA_REPARSE') 'F1 unrelated junction refused'}finally{[IO.Directory]::Delete($junction,$false)}
- $input=Join-Path $root 'Input.exe';[IO.File]::Copy($setup,$input,$false)
- $hash=(Get-FileHash -LiteralPath $input).Hash
+ $fixtureExe=Join-Path $root 'Input.exe';[IO.File]::WriteAllBytes($fixtureExe,[byte[]]$identity.Bytes)
+ $hash=(Get-FileHash -LiteralPath $fixtureExe).Hash
  $path=Join-Path $root 'Maintenance.exe'
- $args=[object[]]@($input,$path,$hash)
+ $args=[object[]]@($fixtureExe,$path,$hash)
  # Exact executable left between publication and marker move.
- [IO.File]::Copy($input,$path,$false)
+ [IO.File]::Copy($fixtureExe,$path,$false)
  [void](Call $maint 'PublishMaintenancePair' $args)
  Check ((Get-FileHash -LiteralPath $path).Hash -ceq $hash -and [IO.File]::ReadAllText($path+'.sha256') -ceq $hash) 'F2 exact orphan EXE recovered'
  [void](Call $maint 'PublishMaintenancePair' $args)
