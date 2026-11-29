@@ -22,7 +22,12 @@ $portable=Join-Path $stage 'RDC.Relay.v2.3.4.Portable.zip'
 $oldScenario=$env:RDC_BUILD_GATE_FIXTURE_SCENARIO
 $oldIndex=$env:RDC_BUILD_GATE_FIXTURE_INDEX
 $oldFixture=$env:RDC_BUILD_GATE_FIXTURE_ROOT
+$oldTemp=$env:TEMP;$oldTmp=$env:TMP
+$completed=$false
 try{
+ $isolatedTemp=Join-Path $root 'isolated-temp'
+ [void][IO.Directory]::CreateDirectory($isolatedTemp)
+ $env:TEMP=$isolatedTemp;$env:TMP=$isolatedTemp
  $env:RDC_BUILD_GATE_FIXTURE_INDEX=Join-Path $root 'runs.txt'
  $env:RDC_BUILD_GATE_FIXTURE_ROOT=$fixture
  $env:RDC_BUILD_GATE_FIXTURE_SCENARIO='valid'
@@ -136,10 +141,12 @@ exit $code
  [IO.File]::WriteAllText($pending,'pending');[IO.File]::WriteAllText($temp,'verified')
  [IO.File]::Replace($temp,$pending,($pending+'.pending.bak'))
  Check ([IO.File]::ReadAllText($pending) -ceq 'verified' -and [IO.File]::ReadAllText($pending+'.pending.bak') -ceq 'pending' -and ![IO.File]::Exists($temp)) 'evidence replacement retains pending backup'
+ $completed=$true
 }finally{
+ $env:TEMP=$oldTemp;$env:TMP=$oldTmp
  $env:RDC_BUILD_GATE_FIXTURE_SCENARIO=$oldScenario
  $env:RDC_BUILD_GATE_FIXTURE_INDEX=$oldIndex
  $env:RDC_BUILD_GATE_FIXTURE_ROOT=$oldFixture
- if([IO.Directory]::Exists($root)){Remove-Item -LiteralPath $root -Recurse -Force -ErrorAction Stop}
+ if($completed -and [IO.Directory]::Exists($root)){Remove-Item -LiteralPath $root -Recurse -Force -ErrorAction Stop}
 }
 'RDC_BUILD_TEST_GATES_PASS='+$pass+' FAIL=0'
