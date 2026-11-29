@@ -80,12 +80,22 @@ function Format-Rc1JournalLine([long]$number,[string]$message) {
  if($text -cmatch '\ARemote tool started: ([a-z][a-z0-9_]{1,39})\z'){
   return $gutter+'🔧 '+(Get-Rc1ToolAction ([string]$Matches[1]))+' → '+$unknown
  }
+ if($text -cmatch '\AAutomatic recovery attempt ([1-5]) of 5 pending\z'){
+  return $gutter+(Get-Rc1JournalUiText 'owner.recovery.pending' 'Попытка {attempt} из 5').Replace('{attempt}',[string]$Matches[1])
+ }
  switch -CaseSensitive ($text) {
+  'Automatic recovery exhausted; start Remote manually' {return $gutter+(Get-Rc1JournalUiText 'owner.recovery.exhausted' 'Попытки исчерпаны. Запустите Remote')}
+  'Automatic recovery blocked; start Remote manually' {return $gutter+(Get-Rc1JournalUiText 'owner.recovery.blocked' 'Восстановление остановлено. Запустите Remote')}
   'Remote tool started' {return $gutter+'🔧 '+(Get-Rc1JournalUiText 'journal.tool.operation' 'Операция')+' → '+$unknown}
   'Remote tool completed' {return $gutter+'✅ '+(Get-Rc1JournalUiText 'journal.tool.operation' 'Операция')+' → '+$unknown}
   'Remote tool failed' {return $gutter+'❌ '+(Get-Rc1JournalUiText 'journal.tool.operation' 'Операция')+' → '+$unknown}
   'Remote connected' {return $gutter+(Get-Rc1JournalUiText 'journal.event.remoteConnected' '🔌 Remote → подключён')}
   'Authentication pending' {return $gutter+(Get-Rc1JournalUiText 'journal.event.authenticationPending' '⏳ Авторизация → ожидание')}
+  'Remote session restored' {return $gutter+(Get-Rc1JournalUiText 'journal.event.sessionRestored' '✅ Сессия Remote восстановлена')}
+  'Remote token refresh succeeded' {return $gutter+(Get-Rc1JournalUiText 'journal.event.tokenRefreshed' '✅ Сессия Remote обновлена')}
+  'Remote session expired' {return $gutter+(Get-Rc1JournalUiText 'journal.event.sessionExpired' '❌ Сессия Remote истекла; требуется переподключение')}
+  'Remote authorization timed out' {return $gutter+(Get-Rc1JournalUiText 'journal.event.authorizationTimeout' '❌ Время авторизации Remote истекло')}
+  'Remote status update failed' {return $gutter+(Get-Rc1JournalUiText 'journal.event.statusUpdateFailed' 'Remote status update failed')}
   'Remote channel unavailable' {return $gutter+(Get-Rc1JournalUiText 'journal.event.channelUnavailable' '❌ Канал Remote → недоступен')}
   'Remote start failed' {return $gutter+(Get-Rc1JournalUiText 'journal.event.remoteStartFailed' '❌ Запуск Remote → ошибка')}
   'Local MCP recovering' {return $gutter+(Get-Rc1JournalUiText 'journal.event.mcpRecovering' '⏳ MCP → восстановление')}
@@ -229,6 +239,16 @@ function Get-Rc1OwnerCompletionKind([string]$value) {
 }
 function Get-Rc1OwnerConnectionText([string]$state,[string]$detail,[bool]$observed,[string]$activity='idle',[string]$completion='unknown') {
  # Presentation only: Host retains its technical state and permissions.
+ if(-not $observed -and $state -ceq 'Reconnecting' -and $detail -cmatch '\AAutomatic recovery attempt ([1-5]) of 5 pending\z'){
+  return @{Name=(Get-RdcOwnerUiText 'owner.connection.name.reconnecting' 'Восстановление');Detail=(Get-RdcOwnerUiText 'owner.recovery.pending' 'Попытка {attempt} из 5').Replace('{attempt}',[string]$Matches[1])}
+ }
+ if(-not $observed -and $state -ceq 'Fault' -and $detail -cin @('Automatic recovery exhausted; start Remote manually','Automatic recovery blocked; start Remote manually')){
+  return @{Name=(Get-RdcOwnerUiText 'owner.connection.name.fault' 'Ошибка связи');Detail=$(if($detail -ceq 'Automatic recovery exhausted; start Remote manually'){Get-RdcOwnerUiText 'owner.recovery.exhausted' 'Попытки исчерпаны. Запустите Remote'}else{Get-RdcOwnerUiText 'owner.recovery.blocked' 'Восстановление остановлено. Запустите Remote'})}
+ }
+ if(-not $observed -and $state -ceq 'Fault' -and $detail -cin @('Remote session expired','Remote authorization timed out')){
+  $name=if($detail -ceq 'Remote session expired'){Get-RdcOwnerUiText 'owner.connection.name.sessionExpired' 'Сессия истекла'}else{Get-RdcOwnerUiText 'owner.connection.name.authorizationTimeout' 'Время авторизации истекло'}
+  return @{Name=$name;Detail=(Get-RdcOwnerUiText 'owner.connection.detail.auth.retry' 'Переподключите или запустите Remote')}
+ }
  if(-not $observed -and $state -ceq 'Disconnected'){
   switch -CaseSensitive ($completion){
    'exit_before_ready' {return @{Name=(Get-RdcOwnerUiText 'owner.connection.name.fault' 'Ошибка связи');Detail=(Get-RdcOwnerUiText 'owner.completion.beforeReady' 'Remote завершился до подключения');CompletionFault=$true}}
@@ -283,6 +303,7 @@ function Get-Rc1OwnerConnectionText([string]$state,[string]$detail,[bool]$observ
   }
   'Reconnecting' {
    if($observed){(Get-RdcOwnerUiText 'owner.connection.detail.reconnecting.observed' 'Проверка связи; только наблюдение')}
+   elseif($detail -ceq 'Remote status update failed'){(Get-RdcOwnerUiText 'owner.connection.detail.statusUpdateFailed' 'Status update failed; awaiting evidence')}
    else{(Get-RdcOwnerUiText 'owner.connection.detail.reconnecting.managed' 'Восстановление связи')}
    break
   }
@@ -290,11 +311,15 @@ function Get-Rc1OwnerConnectionText([string]$state,[string]$detail,[bool]$observ
    if($observed){(Get-RdcOwnerUiText 'owner.connection.detail.fault.observed' 'Сессия недоступна')}
    else{
     switch -CaseSensitive ($detail) {
+     'Remote status update failed' {(Get-RdcOwnerUiText 'owner.connection.detail.statusUpdateFailed' 'Status update failed; awaiting evidence');break}
      'Remote channel unavailable' {(Get-RdcOwnerUiText 'owner.connection.detail.fault.channel' 'Канал недоступен');break}
      'Remote start failed' {(Get-RdcOwnerUiText 'owner.connection.detail.fault.start' 'Не удалось запустить Remote');break}
      'Required Node.js runtime is missing; run RDC Relay Setup' {(Get-RdcOwnerUiText 'owner.connection.detail.fault.nodeMissing' 'Нужен Node.js: Setup или выход из трея и запуск Portable');break}
      'Remote startup failed; inspect Host status and retry manually' {
       (Get-RdcOwnerUiText 'owner.connection.detail.fault.autoStart' 'Запустите Remote вручную');break
+     }
+     'Account switch refused; external Remote status unverified; owned Remote remains stopped' {
+      (Get-RdcOwnerUiText 'owner.connection.detail.fault.switchUnknown' 'Наличие другого Remote не проверено; свой Remote остановлен');break
      }
      'Account switch refused; owned Remote remains stopped' {
       (Get-RdcOwnerUiText 'owner.connection.detail.fault.switchRefused' 'Смена аккаунта отклонена; Remote остановлен');break
@@ -319,6 +344,9 @@ function Get-Rc1OwnerConnectionText([string]$state,[string]$detail,[bool]$observ
      'Previous Remote exited; RC1 Host preparing a new managed session' {
       (Get-RdcOwnerUiText 'owner.connection.detail.disconnected.newSession' 'Подготовка к запуску');break
      }
+     'External Remote presence unverified' {
+      (Get-RdcOwnerUiText 'owner.error.externalRemoteUnknown' 'Не удалось проверить наличие другого Remote');break
+     }
      'Waiting for the previous Remote and shell to exit; no duplicate launched' {
       (Get-RdcOwnerUiText 'owner.connection.detail.disconnected.waitingOld' 'Ожидание завершения сессии');break
      }
@@ -338,6 +366,10 @@ function Get-Rc1OwnerConnectionText([string]$state,[string]$detail,[bool]$observ
 # Display-only localization. Remote ownership, IPC verbs and historical logs are unchanged.
 function Get-RdcOwnerUiText([string]$key,[string]$fallback){
  return [RdcUiLanguage]::Text($script:ownerUiTexts,$key,$fallback)
+}
+function Get-RdcOwnerMainCaption {
+ if($script:ownerObservedMode -or $script:ownerManagedMode){return 'RDC Relay'}
+ Get-RdcOwnerUiText 'gui.title.testMode' 'RDC Relay — режим проверки'
 }
 function Apply-RdcOwnerLocale([switch]$Force){
  $locale=[RdcUiLanguage]::Current
@@ -368,13 +400,7 @@ function Apply-RdcOwnerLocale([switch]$Force){
  # Do not replace a verified email; only the unknown-account placeholder
  # is re-rendered on locale change without a Remote or Host request.
  if(-not $script:accountEmail){Set-AccountDisplay $null}
- if($script:ownerObservedMode){
-  $form.Text=Get-RdcOwnerUiText 'gui.title.observedRemote' 'RDC Relay 1.6.0 — существующий Remote (только чтение)'
- }elseif($script:ownerManagedMode){
-  $form.Text=Get-RdcOwnerUiText 'gui.title.managedRemote' 'RDC Relay 1.6.0 — управляемый Host/GUI'
- }else{
-  $form.Text=Get-RdcOwnerUiText 'gui.title.testMode' 'RDC Relay 1.6.0 — Remote не подключён (режим проверки)'
- }
+ $form.Text=Get-RdcOwnerMainCaption
  $finish.AccessibleDescription=if($script:ownerManagedMode){
   Get-RdcOwnerUiText 'gui.tooltip.ownedRemoteOnly' 'Запуск или остановка только Remote, принадлежащего текущему Host.'
  }else{
@@ -461,7 +487,7 @@ function Start-RdcOwnerGui {
  $script:ownerRequestSequence=1
  $hello=[RdcOwnerWire]::Decode(
   [RdcOwnerWire]::Request('HELLO',$script:ownerNonce,$script:ownerGeneration,0,$null,$script:ownerRequestSequence))
- $hello['guiBuild']='1.6.0'
+ $hello['guiBuild']='1.6.1'
  $handshake=[RdcOwnerWire]::Decode([RdcOwnerWire]::Call(
   $script:ownerPipe,$script:ownerIdentity,[RdcOwnerWire]::Json.Serialize($hello),1200))
  if([string]$handshake.type -cne 'WELCOME'){throw 'RC1_OWNER_HELLO_REJECTED'}
@@ -471,11 +497,9 @@ function Start-RdcOwnerGui {
  }
  # Only the authenticated current Host run may supply a raw Remote log.
  $script:ownerRawLogRunRoot=$run
- $form.Text=if($script:ownerObservedMode){
-  'RDC Relay 1.6.0 — существующий Remote (только чтение)'
- }elseif($script:ownerManagedMode){
-  'RDC Relay 1.6.0 — управляемый Host/GUI'
- }else{'RDC Relay 1.6.0 — Remote не подключён (режим проверки)'}
+ $form.Text=Get-RdcOwnerMainCaption
+ # Mark only the authenticated main form, never modal or pre-HELLO windows.
+ [RdcNativeWindow]::RegisterOwnerMainWindow($form)
  # Keep the real original Account/Help controls functional for SAFE routes.
  # Only Remote/account-mutating actions remain disabled for Adopted/Unknown.
  $finish.Enabled=$script:ownerManagedMode
@@ -538,6 +562,7 @@ function Start-RdcOwnerGui {
  $script:ownerLastShownToolActivity=''
  $script:ownerRemoteBornTicks=0
  $script:ownerLastSnapshotUtcTicks=0
+ $script:ownerDiagnosticSnapshot=$null
  $script:ownerRemotePid=0
  $script:ownerLastUptimeText=''
  $script:ownerQuotaAccount=''
@@ -577,7 +602,7 @@ function Start-RdcOwnerGui {
  }else{
   Set-State (Get-RdcOwnerUiText 'owner.initial.fakeName' 'Тестовый режим') (Get-RdcOwnerUiText 'owner.initial.fakeDetail' 'Нет активной сессии Remote') ([Drawing.Color]::Khaki)
   Set-RuntimeDisplay ('PID '+[string]$ticket.hostPid) (Get-RdcOwnerUiText 'owner.runtime.fakeHost' 'Тестовый Host / Remote не подключён') $true
-  Add-CompletedEvent (Get-RdcOwnerUiText 'owner.initial.fakeEvent' 'RDC Relay 1.6.0. Host использует синтетическое состояние; настоящий Remote не запущен.')
+  Add-CompletedEvent (Get-RdcOwnerUiText 'owner.initial.fakeEvent' 'RDC Relay 1.6.1. Host использует синтетическое состояние; настоящий Remote не запущен.')
  }
  Render-CompactLog
  $script:ownerTimer=New-Object Windows.Forms.Timer
@@ -645,6 +670,17 @@ function Start-RdcOwnerGui {
       Start-DividerRecoveryFlash
      }
      Set-DividerFaultState ($toolFault -or $remoteFault)
+     # Software-only rendering follows the same sanitized snapshot. Quiet lease
+     # expiry is not a reconnect warning. A hard fault always wins.
+     if(!$gpuDivider){
+      $quiet=$script:ownerManagedMode -and $remoteLinkState -ceq 'Reconnecting' -and
+       [string]$remoteSnapshot.status -ceq 'Remote channel unconfirmed; awaiting new connectivity evidence'
+      $semantic=if($toolFault -or $remoteFault){'fault'}
+       elseif($remoteLinkState -in @('Connecting','AuthPending','Reconnecting') -and !$quiet){'warning'}
+       elseif($remoteLinkState -ceq 'Ready' -or $quiet){if($toolActivity -ne 'idle'){'working'}else{'idle'}}
+       else{'offline'}
+      Set-RdcSoftwareDividerVisual $semantic (($script:ownerLastToolFault -and !$toolFault) -or $recoveredLink)
+     }
      $script:ownerLastToolFault=$toolFault
      $script:ownerLastRemoteLinkState=$remoteLinkState
      # Read-only Host diagnostic tail is distinct from compact tool rows.
@@ -799,7 +835,7 @@ function Start-RdcOwnerGui {
         # fallback, including Adopted/read-only cases with no owned log.
         $script:startupBlock=[string]::Join($nl,@(
          'Remote Connection','',
-         'RDC Relay 1.6.0 / Desktop Commander (latest)','',
+         'RDC Relay 1.6.1 / Desktop Commander (latest)','',
          ((Get-RdcOwnerUiText 'owner.fallback.label.status' 'Status: ')+$safeDisplayState),
          ((Get-RdcOwnerUiText 'owner.fallback.label.user' '- User: ')+$(if($safeUser){$safeUser}else{Get-RdcOwnerUiText 'owner.fallback.value.notReported' 'not reported'})),
          ((Get-RdcOwnerUiText 'owner.fallback.label.deviceName' '- Device Name: ')+$(if($safeDeviceName){$safeDeviceName}else{Get-RdcOwnerUiText 'owner.fallback.value.notReported' 'not reported'})),
@@ -812,13 +848,15 @@ function Start-RdcOwnerGui {
        Render-CompactLog
       }
      }
+     $script:ownerDiagnosticSnapshot=New-RdcOwnerDiagnosticSnapshot $remoteSnapshot ([string]$snapshot.remoteMode) ([DateTime]::UtcNow) ([string]$snapshot.remoteStartupHeader) ($snapshot.quotaAccountEligible -is [bool] -and $snapshot.quotaAccountEligible)
      $script:ownerNextVerb='GET_EVENTS'
       # Show the exact existing About+Journal dialog after a verified
       # Host tray request. The sequence blocks repeats from every poll.
       $trayHelpSeq=[int]$snapshot.trayHelpSequence
       if($trayHelpSeq -gt 0 -and $trayHelpSeq -ne $script:ownerTrayHelpSeenSequence){
        $script:ownerTrayHelpSeenSequence=$trayHelpSeq
-       Show-RdcAbout
+       # Defer modal opening until this IPC reply is fully consumed.
+       [void]$form.BeginInvoke([Action]{if(!$form.IsDisposed -and !$script:ownerAboutOpen){Show-RdcAbout}})
       }
     }elseif([string]$reply.type -eq 'EVENT_BATCH'){
      $eventData=$reply.payload
@@ -862,6 +900,7 @@ function Start-RdcOwnerGui {
      $script:ownerNextVerb='GET_SNAPSHOT'
     }else{throw ('RC1_BAD_OR_DENIED_REPLY_'+[string]$reply.code)}
    }catch{
+    $script:ownerDiagnosticSnapshot=$null
     $script:ownerQuotaAccount=''
     $script:ownerQuotaNextCheckUtc=[DateTime]::MinValue
     $script:ownerNextVerb='GET_SNAPSHOT'
@@ -873,6 +912,10 @@ function Start-RdcOwnerGui {
      $presentation=Get-Rc1OwnerConnectionText 'Fault' $detail $false
      $script:ownerLastSafePresentation=@{State='Fault';Detail=$detail;Observed=$false;Color=[Drawing.Color]::LightCoral}
      Set-State $presentation.Name $presentation.Detail ([Drawing.Color]::LightCoral)
+    }elseif($script:ownerRequestedAction -and $_.Exception.Message -ceq 'RC1_BAD_OR_DENIED_REPLY_MANAGED_EXTERNAL_REMOTE_UNKNOWN'){
+     Set-State (Get-RdcOwnerUiText 'owner.error.actionName' 'Операция отклонена') (Get-RdcOwnerUiText 'owner.error.externalRemoteUnknown' 'Не удалось проверить наличие другого Remote') ([Drawing.Color]::LightCoral)
+    }elseif($script:ownerRequestedAction -and $_.Exception.Message -ceq 'RC1_BAD_OR_DENIED_REPLY_MANAGED_EXTERNAL_REMOTE_PRESENT'){
+     Set-State (Get-RdcOwnerUiText 'owner.error.actionName' 'Операция отклонена') (Get-RdcOwnerUiText 'owner.error.externalRemotePresent' 'Другой Remote или его оболочка ещё работает') ([Drawing.Color]::LightCoral)
     }elseif($script:ownerRequestedAction){
      # Only allowlisted action names are displayed; never echo raw IPC verb/error text.
      $actionLabel=switch -CaseSensitive ([string]$script:ownerRequestedAction){
@@ -898,6 +941,7 @@ function Start-RdcOwnerGui {
      $finish.Enabled=$false
      $reconnectItem.Enabled=$false
      Set-DividerWorkState $false
+     Set-RdcSoftwareDividerVisual 'warning'
      $script:ownerLastSafePresentation=$null
      Set-State (Get-RdcOwnerUiText 'owner.error.hostName' 'Связь с Host') (Get-RdcOwnerUiText 'owner.error.hostDetail' 'Состояние неизвестно; остановка недоступна') ([Drawing.Color]::Khaki)
     }

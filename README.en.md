@@ -30,7 +30,7 @@ The latest version of RDC Relay is available in [Releases](https://github.com/Ru
 > The installer is not digitally signed. Windows SmartScreen may display a warning, and Smart App Control may block execution.
 >
 > **Smart App Control (SAC).**
-> RDC Relay 1.6.0 is distributed without a trusted code-signing signature. With Smart App Control enabled, Windows may block both Setup and normal launches of an already installed copy. If you prefer to keep this protection, use the [original Desktop Commander](https://desktopcommander.app/).
+> RDC Relay 1.6.1 is distributed without a trusted code-signing signature. With Smart App Control enabled, Windows may block both Setup and normal launches of an already installed copy. If you prefer to keep this protection, use the [original Desktop Commander](https://desktopcommander.app/).
 >
 > Turning SAC off reduces system-wide protection against untrusted applications; it is not an exception just for RDC Relay. There is no need to disable antivirus, SmartScreen or the firewall. RDC Relay never changes these security settings automatically.
 >

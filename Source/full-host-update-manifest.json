@@ -1,10 +1,10 @@
 {
     "schema":  1,
     "architecture":  "full-host-gui",
-    "ready":  true,
-    "version":  "1.6.0",
-    "tag":  "v1.6.0",
-    "asset":  "RDC.Relay.Setup.v1.6.0.exe",
-    "sha256":  "78DC76BB4E08DD3B4AC5F1934F9087F753F0ABC0A0E6AF806D61D206FD554FE5",
-    "bytes":  1750528
+    "ready":  false,
+    "version":  "1.6.1",
+    "tag":  "v1.6.1",
+    "asset":  "RDC.Relay.Setup.v1.6.1.exe",
+    "sha256":  "55949D3E5523ECF65F3888F499C877A9A38C46B56C68935828CF11D6AA15BFCC",
+    "bytes":  1822720
 }

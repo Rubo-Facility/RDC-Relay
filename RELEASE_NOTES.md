@@ -1,28 +1,15 @@
 ## Русский
 
-- **Новая архитектура.** RDC Relay поддерживает соединение в фоновом режиме независимо от основного окна. Управление доступно через системный трей.
-- **Стабильность и подключение.** Переработаны управление процессами Remote, контроль готовности и восстановление связи. Используется актуальная версия оригинального Desktop Commander Remote.
-- **Мониторинг.** Синхронизировано отображение остатка вызовов в главном окне и трее; улучшены обновление данных и проверка их актуальности.
-- **Интерфейс.** Улучшены индикация состояния, визуальные эффекты, контекстные меню и диалоги. Обновлены оформление заголовка, прокрутка и адаптация окна к разным размерам и масштабам.
-- **Журнал событий.** Просмотр и сохранение логов, автоматическая ротация, ограничение занимаемого пространства и улучшенная диагностика запуска.
-- **Установка и обновления.** Setup предлагает установить Node.js 24 LTS, если необходимые зависимости отсутствуют. Предусмотрен отдельный канал последующих обновлений. Перед установкой завершите работающий RDC Relay.
-- **Локализация.** Русский и английский языки с переключением в программе.
+- **Диагностика.** В окне «О программе» добавлен компактный отчёт о состоянии RDC Relay и Remote с возможностью копирования.
+- **Авторизация.** Улучшена индикация истечения сессии и времени ожидания подтверждения устройства.
+- **Восстановление подключения.** Добавлены ограниченные автоматические повторные запуски после подтверждённого неожиданного завершения управляемого Remote без прерывания работающего процесса или ожидающей авторизации.
+- **Безопасность.** Запуск и смена аккаунта блокируются, если проверка не подтверждает отсутствие другого экземпляра Desktop Commander Remote.
 
-## English
-
-- **New architecture.** RDC Relay maintains its connection in the background, independently of the main window, with system tray controls.
-- **Reliability and connection.** Reworked Remote process management, readiness tracking and connection recovery. Uses the latest version of the original Desktop Commander Remote.
-- **Monitoring.** Synchronized remaining calls in the main window and system tray, with improved data refresh and freshness checks.
-- **Interface.** Refined status indicators, visual effects, context menus and dialogs. Updated the header design, scrolling and adaptation to different window sizes and display scaling.
-- **Activity journal.** Log viewing, exporting, automatic rotation, storage limits and improved startup diagnostics.
-- **Installation and updates.** Setup offers Node.js 24 LTS when required dependencies are missing. A dedicated update feed supports subsequent releases. Exit any running instance of RDC Relay before installation.
-- **Localization.** Russian and English with in-app switching.
-
-## Совместимость с Windows 11 / Windows 11 compatibility
+### Совместимость с Windows 11
 
 > [!CAUTION]
 > **Smart App Control (Интеллектуальное управление приложениями).**
-> RDC Relay 1.6.0 распространяется без доверенной цифровой подписи. При включённом Smart App Control Windows может блокировать не только установщик, но и обычный запуск уже установленной программы. Если вы хотите сохранить эту защиту, используйте [оригинальный Desktop Commander](https://desktopcommander.app/).
+> RDC Relay 1.6.1 распространяется без доверенной цифровой подписи. При включённом Smart App Control Windows может блокировать не только установщик, но и обычный запуск уже установленной программы. Если вы хотите сохранить эту защиту, используйте [оригинальный Desktop Commander](https://desktopcommander.app/).
 >
 > Отключение Smart App Control снижает защищённость всей системы: Windows перестаёт применять этот дополнительный контроль доверия к приложениям. Это не исключение только для RDC Relay. Антивирус, SmartScreen и брандмауэр отключать не требуется. RDC Relay не изменяет настройки защиты автоматически.
 >
@@ -30,9 +17,20 @@
 >
 > [Официальная справка Microsoft (RU)](https://support.microsoft.com/ru-ru/windows/security/threat-malware-protection/smart-app-control-frequently-asked-questions)
 
+---
+
+## English
+
+- **Diagnostics.** Added a compact, copyable RDC Relay and Remote status report in About.
+- **Authorization.** Improved feedback for session expiration and device approval timeouts.
+- **Connection recovery.** Added bounded automatic restart attempts after a verified unexpected exit of the managed Remote, without interrupting a running process or pending authorization.
+- **Safety.** Launch and account switching are blocked when the check cannot confirm the absence of another Desktop Commander Remote instance.
+
+### Windows 11 compatibility
+
 > [!CAUTION]
 > **Smart App Control (SAC).**
-> RDC Relay 1.6.0 is distributed without a trusted code-signing signature. With Smart App Control enabled, Windows may block both Setup and normal launches of an already installed copy. If you prefer to keep this protection, use the [original Desktop Commander](https://desktopcommander.app/).
+> RDC Relay 1.6.1 is distributed without a trusted code-signing signature. With Smart App Control enabled, Windows may block both Setup and normal launches of an already installed copy. If you prefer to keep this protection, use the [original Desktop Commander](https://desktopcommander.app/).
 >
 > Turning SAC off reduces system-wide protection against untrusted applications; it is not an exception just for RDC Relay. There is no need to disable antivirus, SmartScreen or the firewall. RDC Relay never changes these security settings automatically.
 >

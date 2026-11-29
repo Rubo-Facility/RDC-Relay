@@ -149,7 +149,7 @@ internal static class RdcRc1ManualUpgrade {
    link.SetArguments("--full");
    link.SetWorkingDirectory(release);
    link.SetIconLocation(Path.Combine(release,"Source","RDCRelay.ico"),0);
-   link.SetDescription("RDC Relay 1.6.0 (full Host/GUI candidate)");
+   link.SetDescription("RDC Relay 1.6.1 (full Host/GUI candidate)");
    Marshal.ThrowExceptionForHR(CreateStreamOnHGlobal(IntPtr.Zero,true,out stream));
    ((IPersistStream)instance).Save(stream,true);
    System.Runtime.InteropServices.ComTypes.STATSTG stat;

@@ -1,5 +1,5 @@
 {
-    "candidate":  "1.6.0",
+    "candidate":  "1.6.1",
     "kind":  "FULL_HOST_GUI_V16_PUBLIC",
     "installable":  true,
     "publishable":  true,
@@ -7,7 +7,7 @@
     "files":  [
                   {
                       "name":  "Source/remote-window.ps1",
-                      "sha256":  "CEFB5D7A2F4E9AD0CD2BD38C64EE652A799C82717D1C9E3DC4256CD7A0B33E5F"
+                      "sha256":  "409FB708D8BC6D8D7FFF19CA84F224C708C302E8F42533B62AE29DAC34BC8458"
                   },
                   {
                       "name":  "Source/rc1-tray-host.ps1",
@@ -15,7 +15,7 @@
                   },
                   {
                       "name":  "Source/rc1-owner-gui.ps1",
-                      "sha256":  "BB7AABCDEA707959D8F156DAA8E361D4A0D30EEB35CD1D65321E38D50F311DDF"
+                      "sha256":  "5232B2F41C9DF99FE51F21917DF838C0C2D5BA128191A20AF555A1D502677C0D"
                   },
                   {
                       "name":  "Source/rc1-remote-observer.ps1",
@@ -31,7 +31,7 @@
                   },
                   {
                       "name":  "Source/RdcOwnerRuntime.cs",
-                      "sha256":  "DBD8246E138E60382A732AF485F75FA15EB9E13B9C4924501EA11A3036FEBACA"
+                      "sha256":  "91B20E5809CBD694EF0ACC0168DA4C12771F5D5D36E4F6C7F1B7909678B7787D"
                   },
                   {
                       "name":  "Source/RdcOwnerProcess.cs",
@@ -43,7 +43,7 @@
                   },
                   {
                       "name":  "Source/RdcOwnerRemoteState.cs",
-                      "sha256":  "03E35AD4558F1ABE0A8ABE00F5B152059B5211BDCF364BF37E1A42952D3D16B0"
+                      "sha256":  "CAD9D8802BA80608E86181636B57D358F2488AA060076099F184BE171E8E590F"
                   },
                   {
                       "name":  "Source/RdcOwnerManagedProcess.cs",
@@ -63,15 +63,15 @@
                   },
                   {
                       "name":  "Source/lang/ru-RU.json",
-                      "sha256":  "54422CE94422094C62B668D84757A4113B3D4A037DC842C70A4E5CB9FE3DC2EA"
+                      "sha256":  "1F8C5EF40450225A2BB2386B83BF9A711A4C91F6A4A1A57FADEA5BDF22A7FA4B"
                   },
                   {
                       "name":  "Source/lang/en-US.json",
-                      "sha256":  "5C8C0DC7342A0926E7348CCE5BD2892118A538334771F765882075B04EBF56FD"
+                      "sha256":  "1B5D8AB568D7709A4543FADCE0F8D34EC8586CF97258F900C4D71BC504EC3FED"
                   },
                   {
                       "name":  "Source/rc1-candidate.json",
-                      "sha256":  "7AD3E360CF020B9438944873E94661ECDE9A561E0322FBE49337D4F1E4F79943"
+                      "sha256":  "261E774072DE2748078DC43B1B294F5311EA9E100168ECD527BC0AE2ABF51182"
                   },
                   {
                       "name":  "Source/RDCRelay.ico",
@@ -83,15 +83,15 @@
                   },
                   {
                       "name":  "Source/divider-caustic.ps",
-                      "sha256":  "75756A6BF150AF0BC8ADB80655FF452BBDD8EF7253039B6D5DB93E9F172B0EC6"
+                      "sha256":  "9692B8378B0E48DEBE124E3F7550B893BF6359B4D66E5992BE2AEA0E4711A357"
                   },
                   {
                       "name":  "Source/divider-caustic-detail.ps",
-                      "sha256":  "6D51DCD7E6BE84DA853B216FA03801C5C773DCB6BF7960FA495A20A355792DAB"
+                      "sha256":  "ECF935382E2D2BC2F18EDCC69DA341BE6CDD99C69CCEA2739D38147177D0EDEC"
                   },
                   {
                       "name":  "Source/divider-particles.ps",
-                      "sha256":  "40044DDA8A367A7F9AF7C8543B58985C13DD4928533F5A24FDADA0C771BD50FA"
+                      "sha256":  "0A5084E8C421640DBC231C4C925DCF36D36A499B112664BBDB8E1BA514256E1F"
                   },
                   {
                       "name":  "Source/divider-particles-core.ps",
@@ -103,7 +103,7 @@
                   },
                   {
                       "name":  "Source/version.txt",
-                      "sha256":  "FCD2CF9842EB54382A407192AE52622F38549DC24B9AEC014019AF36E868A31E"
+                      "sha256":  "9E84FC39217FCDD9A0F74BCDCEC8A38884E8202AC9A1DA2833E8F82A3CD71315"
                   },
                   {
                       "name":  "Source/THIRD_PARTY_NOTICES.txt",
@@ -111,11 +111,11 @@
                   },
                   {
                       "name":  "RdcOwnerRuntime.dll",
-                      "sha256":  "1182E8838F76BE7EA56A564E1C1381374FFCA0986A9114EDF237C4E8DF2D27D1"
+                      "sha256":  "43EED25BC2E306FE6EDD729E2CD45413A5D0B491843FFE4AC731046AF98E5C4D"
                   },
                   {
                       "name":  "RDC Relay.exe",
-                      "sha256":  "37CE3B4ECD807937F163124BF21165F07C38229D8E605388001A9B2894AAFAD6"
+                      "sha256":  "317886284A4AFA0E63D7E93A9F4C52315EA5CCC6CF8DB4F7233DFD74B960A143"
                   }
               ]
 }

@@ -1,4 +1,4 @@
-// Private RDC Relay 1.6.0 Setup. The repository's blocked-marker
+// Private RDC Relay 1.6.1 Setup. The repository's blocked-marker
 // compiler path stays inert; only an exact-manifest owner-pilot package
 // embeds the full Host/GUI payload for user-confirmed manual upgrades.
 // Setup never stops or takes ownership of an existing Desktop Commander Remote.
@@ -46,7 +46,7 @@ internal static class RdcRc1CandidateSetup {
   using(var input=File.OpenRead(file))
    return BitConverter.ToString(sha.ComputeHash(input)).Replace("-","");
  }
- internal static void ValidateSource(string root){ValidateInstalledSource(root);if((string)ReadJson(Path.Combine(root,"owner-source-manifest.json"))["kind"]!="FULL_HOST_GUI_V16_PUBLIC")throw new InvalidOperationException("V16_PUBLIC_SETUP_KIND");if(RdcV16MetadataTransaction.ReleaseVersion(root)!="1.6.0")throw new InvalidOperationException("V16_SETUP_WRONG_VERSION");RdcV16MetadataTransaction.AssertNewPayloadNoRetiredUpdater(root);}
+ internal static void ValidateSource(string root){ValidateInstalledSource(root);if((string)ReadJson(Path.Combine(root,"owner-source-manifest.json"))["kind"]!="FULL_HOST_GUI_V16_PUBLIC")throw new InvalidOperationException("V16_PUBLIC_SETUP_KIND");if(RdcV16MetadataTransaction.ReleaseVersion(root)!="1.6.1")throw new InvalidOperationException("V16_SETUP_WRONG_VERSION");RdcV16MetadataTransaction.AssertNewPayloadNoRetiredUpdater(root);}
  internal static void ValidateInstalledSource(string root){
   PathSafe(root);
   if(!File.Exists(Path.Combine(root,"owner-source-manifest.json")))
@@ -336,7 +336,7 @@ internal static class RdcRc1CandidateSetup {
       english?
        "The new version is installed. Exit the previous RDC Relay from the tray, then open RDC Relay from the desktop. Setup did not stop any processes.":
        "Новая версия установлена. Завершите прежний RDC Relay через меню трея, затем откройте RDC Relay с рабочего стола. Установщик не останавливал процессы.",
-      english?"RDC Relay 1.6.0 - action required":"RDC Relay 1.6.0 — требуется действие",
+      english?"RDC Relay 1.6.1 - action required":"RDC Relay 1.6.1 — требуется действие",
       System.Windows.Forms.MessageBoxButtons.OK,System.Windows.Forms.MessageBoxIcon.Warning);
     }
     bool launchFailed=false;
@@ -378,7 +378,7 @@ internal static class RdcRc1CandidateSetup {
       (english?"Installed, but the window could not open.":"Установлено, но окно не открылось.")+
       Environment.NewLine+(english?"Error code: ":"Код ошибки: ")+launchCode+
       Environment.NewLine+(english?"Setup did not stop Remote.":"Remote установщик не останавливал."),
-      "RDC Relay 1.6.0",
+      "RDC Relay 1.6.1",
       System.Windows.Forms.MessageBoxButtons.OK,System.Windows.Forms.MessageBoxIcon.Warning);
     }
     // Exit 44 distinguishes a published install from a failed GUI launch.
@@ -416,9 +416,9 @@ internal static class RdcRc1CandidateSetup {
   }catch(Exception e){
    Console.Error.WriteLine("RC1_INSTALL_DENIED:"+e.GetType().Name+":"+e.Message);
    if(args.Length==0)System.Windows.Forms.MessageBox.Show(
-    (NodeEnglish(false)?"Could not install RDC Relay 1.6.0.":"Не удалось установить RDC Relay 1.6.0.")+Environment.NewLine+Environment.NewLine+
+    (NodeEnglish(false)?"Could not install RDC Relay 1.6.1.":"Не удалось установить RDC Relay 1.6.1.")+Environment.NewLine+Environment.NewLine+
     (e.Message=="V16_LEGACY_OR_UNKNOWN_INSTALL_REFUSED"?(NodeEnglish(false)?"An older or unverified RDC Relay installation was found. If it is a known 1.5.x installation, use its own uninstall route first. No automatic migration or removal was performed.":"Обнаружена старая или неподтверждённая установка RDC Relay. Если установлена известная версия 1.5.x, сначала воспользуйтесь её штатным удалением. Автоматическая миграция или удаление не выполнялись."):e.Message)+Environment.NewLine+(NodeEnglish(false)?"Setup did not stop previous versions or Remote.":"Старые версии и Remote не отключались этим Setup."),
-    "RDC Relay 1.6.0",System.Windows.Forms.MessageBoxButtons.OK,
+    "RDC Relay 1.6.1",System.Windows.Forms.MessageBoxButtons.OK,
     System.Windows.Forms.MessageBoxIcon.Error);
    return 42;
   }finally{

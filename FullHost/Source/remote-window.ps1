@@ -16,7 +16,7 @@ if(-not $SelfTest -and -not $Preview -and -not $OwnerGui -and
    [IO.File]::Exists((Join-Path $root 'rc1-candidate.json'))){
  throw 'RC1_DEFAULT_LEGACY_REMOTE_LAUNCH_BLOCKED'
 }
-$appVersion = if($OwnerGui){'1.6.0'}else{
+$appVersion = if($OwnerGui){'1.6.1'}else{
     $versionFile=Join-Path $root 'version.txt'
     if(-not [IO.File]::Exists($versionFile)){throw 'RDC_RELEASE_VERSION_FILE_MISSING'}
     $installedVersion=[IO.File]::ReadAllText($versionFile,[Text.Encoding]::UTF8).Trim()
@@ -482,6 +482,27 @@ using System.Runtime.InteropServices;
 using System.Windows.Forms;
 
 public static class RdcNativeWindow {
+    private const string OwnerMainMarker = "RdcRelay.AuthenticatedMainWindow.v1";
+    [DllImport("user32.dll", CharSet=CharSet.Unicode, SetLastError=true)]
+    private static extern bool SetProp(IntPtr hwnd,string name,IntPtr value);
+    [DllImport("user32.dll", CharSet=CharSet.Unicode)]
+    private static extern IntPtr RemoveProp(IntPtr hwnd,string name);
+    // Selector only, not an IPC authentication token. Reapply on handle recreation.
+    public static void RegisterOwnerMainWindow(Form form) {
+        IntPtr marked=IntPtr.Zero;
+        Action mark=delegate {
+            IntPtr hwnd=form.Handle;
+            if(!SetProp(hwnd,OwnerMainMarker,new IntPtr(1)))
+                throw new InvalidOperationException("RDC_OWNER_MAIN_WINDOW_MARK_FAILED");
+            marked=hwnd;
+        };
+        form.HandleCreated+=delegate {mark();};
+        form.HandleDestroyed+=delegate {
+            if(marked!=IntPtr.Zero)RemoveProp(marked,OwnerMainMarker);
+            marked=IntPtr.Zero;
+        };
+        if(form.IsHandleCreated)mark();
+    }
     [DllImport("user32.dll")]
     public static extern bool ShowWindow(IntPtr hWnd, int nCmdShow);
 
@@ -1685,6 +1706,10 @@ public class RdcDividerDragPreview : Control {
     private Bitmap hScrollImage;
     private Bitmap cornerImage;
     private int dividerY;
+    private int railHeight=7;
+    public int RailHeight {get{return railHeight;}set{railHeight=Math.Max(7,value);}}
+    public bool SoftwareDivider {get;set;}
+    public Color SoftwareDividerColor {get;set;}
 
     private readonly System.Windows.Forms.Timer fadeTimer;
     private readonly System.Diagnostics.Stopwatch fadeWatch =
@@ -1893,7 +1918,7 @@ public class RdcDividerDragPreview : Control {
     }
 
     public void UpdateDivider(int value) {
-        dividerY = Math.Max(0,Math.Min(Math.Max(0,Height-7),value));
+        dividerY = Math.Max(0,Math.Min(Math.Max(0,Height-RailHeight),value));
         Invalidate();
         Update();
     }
@@ -1921,8 +1946,8 @@ public class RdcDividerDragPreview : Control {
         e.Graphics.Clear(BackColor);
         e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
 
-        int splitY = Math.Max(0,Math.Min(Math.Max(0,Height-7),dividerY));
-        int lowerTop = Math.Min(Height,splitY+7);
+        int splitY = Math.Max(0,Math.Min(Math.Max(0,Height-RailHeight),dividerY));
+        int lowerTop = Math.Min(Height,splitY+RailHeight);
         int scrollSize = 17;
         int contentWidth = Math.Max(0,Width-scrollSize);
         int bottomBarTop = Math.Max(0,Height-scrollSize);
@@ -2133,7 +2158,7 @@ public class RdcDividerDragPreview : Control {
         int topPurpleY = splitY;
         int bottomPurpleY = Math.Min(
             Height-1,
-            splitY+6);
+            splitY+RailHeight-1);
         int dividerHeight = Math.Max(
             0,
             bottomPurpleY-topPurpleY+1);
@@ -2249,6 +2274,10 @@ public class RdcDividerDragPreview : Control {
                 dividerHeight);
         }
 
+        if(SoftwareDivider){
+            RdcSoftwareDivider.Paint(e.Graphics,new Rectangle(0,topPurpleY,Width,dividerHeight),SoftwareDividerColor,SystemInformation.HighContrast);
+            return;
+        }
         using (Pen purple = new Pen(Color.FromArgb(123,95,162),1f))
         using (Pen orangeLine = new Pen(Color.FromArgb(191,118,67),1f)) {
             e.Graphics.DrawLine(
@@ -2273,6 +2302,34 @@ public class RdcDividerDragPreview : Control {
     }
 }
 
+// GDI-only status tube; same 13px thickness and 2px rim as the upper capsule.
+public static class RdcSoftwareDivider {
+    public static void Paint(Graphics g, Rectangle bounds, Color color, bool highContrast) {
+        if(bounds.Width<1 || bounds.Height<5)return;
+        // Continuous glass tube: square ends flush with both panel walls.
+        // Only the vertical contour is inset, never the horizontal span.
+        int h=bounds.Height<=7?bounds.Height:Math.Min(13,bounds.Height-2);
+        var r=new Rectangle(bounds.X,bounds.Y+(bounds.Height-h)/2,bounds.Width,h);
+        GraphicsState saved=g.Save();
+        try {
+            g.SmoothingMode=SmoothingMode.None;
+            g.PixelOffsetMode=PixelOffsetMode.Default;
+            if(highContrast){
+                using(var b=new SolidBrush(color))g.FillRectangle(b,r);
+                return;
+            }
+            using(var rim=new SolidBrush(Color.FromArgb((int)(color.R*.70),(int)(color.G*.70),(int)(color.B*.70))))g.FillRectangle(rim,r);
+            int inset=h<=7?1:2;
+            var inner=new Rectangle(r.X,r.Y+inset,r.Width,r.Height-2*inset);
+            if(inner.Height<1)return;
+            using(var body=new SolidBrush(color))g.FillRectangle(body,inner);
+            g.SetClip(inner,CombineMode.Intersect);
+            var shine=new RectangleF(inner.X,inner.Y+.5f,inner.Width,Math.Min(h<=7?2f:3.5f,inner.Height));
+            using(var gloss=new LinearGradientBrush(shine,Color.FromArgb(110,255,255,255),Color.FromArgb(0,255,255,255),LinearGradientMode.Vertical))
+                g.FillRectangle(gloss,shine);
+        }finally{g.Restore(saved);}
+    }
+}
 public class RdcLogBox : RichTextBox {
     private const int WM_HSCROLL = 0x0114;
     private const int WM_VSCROLL = 0x0115;
@@ -3685,12 +3742,12 @@ public sealed class RdcGpuDividerHost : ElementHost {
 
         System.Windows.Media.Color rail = BlendColor(
             System.Windows.Media.Color.FromRgb(123,95,162),
-            System.Windows.Media.Color.FromRgb(255,199,41),
+            System.Windows.Media.Color.FromRgb(217,199,122),
             startupBlend
         );
         rail = BlendColor(
             rail,
-            System.Windows.Media.Color.FromRgb(242,36,51),
+            System.Windows.Media.Color.FromRgb(217,130,130),
             faultBlend
         );
         rail = BlendColor(
@@ -4744,6 +4801,33 @@ if($OwnerGui){
 }
 $helpButton.ImageAlign=[Drawing.ContentAlignment]::MiddleCenter
 $helpButton.Size=if($OwnerGui){[Drawing.Size]::new(24,24)}else{[Drawing.Size]::new(32,32)}
+if($OwnerGui){
+    # Re-rasterize from the system icon on actual client-bound changes.
+    # Do not stretch a previously scaled bitmap across monitors.
+    $resizeHelpImage={
+        param($sender,$e)
+        $side=[Math]::Min(128,[Math]::Min($sender.ClientSize.Width,$sender.ClientSize.Height))
+        if($side -lt 3){return}
+        $art=[Math]::Max(1,[int][Math]::Floor($side*22.0/24.0))
+        if($sender.Image -and $sender.Image.Width -eq $art -and $sender.Image.Height -eq $side){return}
+        $next=[Drawing.Bitmap]::new($art,$side)
+        $original=([Drawing.SystemIcons]::Question).ToBitmap()
+        $graphics=[Drawing.Graphics]::FromImage($next)
+        try{
+            $graphics.InterpolationMode=[Drawing.Drawing2D.InterpolationMode]::HighQualityBicubic
+            $graphics.DrawImage($original,0,0,$art,$art)
+        }catch{$next.Dispose();throw}
+        finally{$graphics.Dispose();$original.Dispose()}
+        $prior=$sender.Image
+        $sender.Image=$next
+        if($prior){$prior.Dispose()}
+    }
+    $helpButton.Add_SizeChanged($resizeHelpImage)
+    if($helpButton.GetType().GetEvent('DpiChangedAfterParent')){
+        $helpButton.Add_DpiChangedAfterParent($resizeHelpImage)
+    }
+    $helpButton.Add_Disposed({param($sender,$e) if($sender.Image){$sender.Image.Dispose()}})
+}
 # Owner: preserve the 24px click target; the transparent 22x24 image
 # shifts only the icon artwork 1px upward while keeping native centering.
 $helpButton.Margin=if($OwnerGui){[Windows.Forms.Padding]::new(1,0,0,0)}else{[Windows.Forms.Padding]::new(0)}
@@ -5036,40 +5120,26 @@ $headerVScroll.Vertical = $true
 $headerVScroll.Dock = 'Fill'
 $headerVScroll.Margin = New-Object Windows.Forms.Padding(0)
 
-$headerDivider = New-Object Windows.Forms.Panel
+$headerDivider = if($OwnerGui){New-Object RdcBufferedPanel}else{New-Object Windows.Forms.Panel}
+$script:softwareDividerColor=[Drawing.Color]::FromArgb(112,115,120)
+$script:softwareDividerBase='offline'
+$script:softwareDividerRecovery=$null
 $headerDivider.Dock = 'Fill'
 $headerDivider.Margin = New-Object Windows.Forms.Padding(0)
 $headerDivider.BackColor = [Drawing.Color]::FromArgb(18,20,23)
 $headerDivider.Cursor = [Windows.Forms.Cursors]::SizeNS
 $headerDivider.Add_Paint({
     param($sender,$e)
+    if($OwnerGui -and $null -eq $gpuDivider){
+        [RdcSoftwareDivider]::Paint($e.Graphics,$sender.ClientRectangle,$script:softwareDividerColor,[Windows.Forms.SystemInformation]::HighContrast)
+        return
+    }
     $pen = New-Object Drawing.Pen([Drawing.Color]::FromArgb(123,95,162),1)
     try {
         $topY = 0
         $bottomY = [Math]::Max(0,$sender.ClientSize.Height-1)
         $e.Graphics.DrawLine($pen,0,$topY,$sender.ClientSize.Width,$topY)
         $e.Graphics.DrawLine($pen,0,$bottomY,$sender.ClientSize.Width,$bottomY)
-        # No layered WPF popup on unsupported virtual GPUs. A native GDI
-        # gradient keeps the 7px draggable rail visible, never opaque white.
-        if($OwnerGui -and $null -eq $gpuDivider -and
-           $sender.ClientSize.Width -gt 2 -and $sender.ClientSize.Height -gt 3){
-            $w=[int]$sender.ClientSize.Width
-            $h=[int]$sender.ClientSize.Height
-            $softRect=[Drawing.Rectangle]::new(0,1,$w,[Math]::Max(1,$h-2))
-            $lineRect=[Drawing.Rectangle]::new(0,[Math]::Max(1,[int][Math]::Floor($h/2)-1),$w,2)
-            $soft=[Drawing.Drawing2D.LinearGradientBrush]::new(
-                $softRect,[Drawing.Color]::FromArgb(55,255,199,41),
-                [Drawing.Color]::FromArgb(55,123,95,162),
-                [Drawing.Drawing2D.LinearGradientMode]::Horizontal)
-            $bright=[Drawing.Drawing2D.LinearGradientBrush]::new(
-                $lineRect,[Drawing.Color]::FromArgb(255,255,199,41),
-                [Drawing.Color]::FromArgb(255,123,95,162),
-                [Drawing.Drawing2D.LinearGradientMode]::Horizontal)
-            try {
-                $e.Graphics.FillRectangle($soft,$softRect)
-                $e.Graphics.FillRectangle($bright,$lineRect)
-            }finally{$bright.Dispose();$soft.Dispose()}
-        }
     } finally {
         $pen.Dispose()
     }
@@ -5119,6 +5189,16 @@ if ($gpuDividerAvailable) {
     }
 }
 
+# Software-only glass tube uses the classic 7px drag row.
+if($OwnerGui -and $null -eq $gpuDivider){
+    $script:softwareDividerRecovery=New-Object Windows.Forms.Timer
+    $script:softwareDividerRecovery.Interval=2760
+    $script:softwareDividerRecovery.Add_Tick({
+        $script:softwareDividerRecovery.Stop()
+        Set-RdcSoftwareDividerVisual $script:softwareDividerBase
+    })
+    $form.Add_FormClosed({$script:softwareDividerRecovery.Stop();$script:softwareDividerRecovery.Dispose()})
+}
 # During splitter drag, show a lightweight bitmap preview of both panes.
 # Real RichEdit controls keep stable geometry until MouseUp.
 $dividerDragPreview = New-Object RdcDividerDragPreview
@@ -5306,7 +5386,7 @@ function Set-ActivityPaneHeight([double]$requestedHeight) {
 }
 function Get-DividerPreviewY([double]$paneHeight) {
     $clamped = Get-ClampedActivityPaneHeight $paneHeight
-    return $contentHost.ClientSize.Height - [int][Math]::Round($clamped) - 7
+    return $contentHost.ClientSize.Height - [int][Math]::Round($clamped) - [int]$headerHost.RowStyles[1].Height
 }
 function Position-DividerDragPreview([double]$paneHeight) {
     $origin = $form.PointToClient($contentHost.PointToScreen((New-Object Drawing.Point(0,0))))
@@ -5402,6 +5482,9 @@ $headerDivider.Add_MouseDown({
         try { $gpuDivider.SetInteractiveMove($true) } catch {}
 
         Position-DividerDragPreview $script:dividerPendingHeight
+        $dividerDragPreview.RailHeight=[int]$headerHost.RowStyles[1].Height
+        $dividerDragPreview.SoftwareDivider=[bool]($OwnerGui -and !$gpuDivider)
+        $dividerDragPreview.SoftwareDividerColor=$script:softwareDividerColor
         $dividerDragPreview.BeginPreview(
             $headerTextHost,
             $log,
@@ -5644,6 +5727,25 @@ function Limit-UiEvent([string]$text) {
     $note = $nl + '… [полный вывод — в журнале]'
     $headLen = [Math]::Max(0,$uiEventMaxChars - $note.Length)
     return $clean.Substring(0,$headLen) + $note
+}
+function Set-RdcSoftwareDividerVisual([string]$semantic,[bool]$recovered=$false) {
+    if(-not $OwnerGui -or $gpuDivider -or -not $script:softwareDividerRecovery){return}
+    $script:softwareDividerBase=$semantic
+    if($semantic -in @('fault','warning','offline')){$script:softwareDividerRecovery.Stop()}
+    elseif($recovered){$script:softwareDividerRecovery.Stop();$script:softwareDividerRecovery.Start()}
+    $color=if($script:softwareDividerRecovery.Enabled){[Drawing.Color]::FromArgb(46,235,89)}
+    else{switch($semantic){
+        'fault' {[Drawing.Color]::FromArgb(217,130,130)}
+        'warning' {[Drawing.Color]::FromArgb(217,199,122)}
+        'working' {[Drawing.Color]::FromArgb(123,95,162)}
+        'idle' {[Drawing.Color]::FromArgb(83,69,110)}
+        default {[Drawing.Color]::FromArgb(112,115,120)}
+    }}
+    if($script:softwareDividerColor.ToArgb() -ne $color.ToArgb()){
+        $script:softwareDividerColor=$color
+        $headerDivider.Invalidate()
+        if($dividerDragPreview.Visible){$dividerDragPreview.SoftwareDividerColor=$color;$dividerDragPreview.Invalidate()}
+    }
 }
 function Set-DividerWorkState([bool]$working) {
     if ($gpuDivider -and -not $gpuDivider.IsDisposed) {
@@ -7459,7 +7561,121 @@ $helpButton.Add_Click({
 
 # Keep all existing mode-specific Help content, but present it in an
 # Owner-only dark scrollable dialog instead of a light system MessageBox.
-function New-RdcOwnerHelpDialog([string]$content) {
+# Only fixed enums and bounded numeric observations are retained. Never retain
+# identity, raw status, tool names, arguments, logs or private paths here.
+function Get-RdcOwnerWindowsVersion {
+    # The GUI does not load RdcOwnerRuntime.dll. Read only fixed OS metadata;
+    # Windows 11 retains NT major version 10 and may have a legacy ProductName.
+    try{
+        $k=Get-ItemProperty -LiteralPath 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion' -ErrorAction Stop
+        $build=[string]$k.CurrentBuildNumber
+        $major=[string]$k.CurrentMajorVersionNumber
+        $minor=[string]$k.CurrentMinorVersionNumber
+        if($build -cnotmatch '\A[0-9]{4,9}\z' -or $major -cnotmatch '\A[0-9]{1,3}\z' -or $minor -cnotmatch '\A[0-9]{1,3}\z'){return ''}
+        $os=if($k.InstallationType -ceq 'Client' -and $major -ceq '10'){if([long]$build -ge 22000){'Windows 11'}else{'Windows 10'}}else{'Windows '+$major+'.'+$minor}
+        $release=[string]$k.DisplayVersion
+        if($release -cmatch '\A[0-9]{2}H[12]\z'){$os+=' '+$release}
+        $rev=[string]$k.UBR
+        if($rev -cmatch '\A[0-9]{1,9}\z'){$build+='.'+$rev}
+        return $os+' ('+$build+')'
+    }catch{return ''}
+}
+function New-RdcOwnerDiagnosticSnapshot($remote,[string]$mode,[DateTime]$received,[string]$startupHeader='',[bool]$accountEvidence=$false) {
+    $out=@{Received=$received;Mode='Unknown';State='Unknown';Alive='unknown';Transport='unknown';Activity='unknown';Pid=0;RemoteVersion='';Quiet=$false;AccountEvidence=$false;AuthFailure='';SessionRenewed=$false}
+    if($mode -cnotin @('MANAGED_OWNER_RC1','OBSERVED_READ_ONLY_RC1','FAKE_ONLY_RC1') -or !$remote){return $out}
+    $out.Mode=$mode
+    if($mode -ceq 'FAKE_ONLY_RC1'){return $out}
+    foreach($entry in @(
+        @('State','state',@('Disconnected','Connecting','AuthPending','Ready','Fault','Reconnecting')),
+        @('Alive','processAlive',@('observed_alive','observed_exited')),
+        @('Transport','transportReady',@('MANAGED_READY','OBSERVED_READY','not_connected')),
+        @('Activity','toolActivity',@('working','hold','idle'))
+    )){
+        $v=$remote.($entry[1])
+        if($v -is [string] -and $v -cin $entry[2]){$out[$entry[0]]=$v}
+    }
+    if($mode -ceq 'MANAGED_OWNER_RC1' -and $out.State -ceq 'Fault' -and $remote.status -is [string] -and $remote.status -cin @('Remote session expired','Remote authorization timed out')){$out.AuthFailure=$remote.status}
+    if($out.Alive -ceq 'observed_alive'){
+        $out.SessionRenewed=$mode -ceq 'MANAGED_OWNER_RC1' -and $remote.ownership -ceq 'Owned' -and $remote.authState -ceq 'MANAGED_RENEWED' -and $out.State -cne 'AuthPending' -and !$out.AuthFailure
+        $out.Quiet=$mode -ceq 'MANAGED_OWNER_RC1' -and $out.State -ceq 'Reconnecting' -and $remote.status -ceq 'Remote channel unconfirmed; awaiting new connectivity evidence' -and $remote.ownership -ceq 'Owned'
+        $out.AccountEvidence=$mode -ceq 'MANAGED_OWNER_RC1' -and $accountEvidence -and ($out.State -ceq 'Ready' -or $out.Quiet)
+        if(($remote.processPid -is [int] -or $remote.processPid -is [long]) -and $remote.processPid -gt 0 -and $remote.processPid -le [int]::MaxValue){$out.Pid=[int]$remote.processPid}
+        # Official >=0.3.1 prints "   - Version:      x.y.z" at startup.
+        # The authenticated Host's finite, allowlisted header resets per launch.
+        # Do not guess latest or inspect arbitrary cached packages.
+        if($mode -ceq 'MANAGED_OWNER_RC1' -and $startupHeader.Length -le 8192){
+            $versions=@([regex]::Matches($startupHeader,'(?m)^[ \t]{1,10}-[ \t]*Version:[ \t]*([0-9]{1,9}(\.[0-9]{1,9}){2})[ \t]*\r?$')|ForEach-Object{$_.Groups[1].Value}|Select-Object -Unique)
+            if($versions.Count -eq 1){$out.RemoteVersion=$versions[0]}
+        }
+    }
+    return $out
+}
+function Get-RdcOwnerDiagnosticReport($snapshot,[string]$version,[string]$windows,[bool]$gpu,[DateTime]$now) {
+    $unknown=Get-RdcOwnerDialogText 'diagnostic.value.unknown' 'Неизвестно'
+    $fresh=$snapshot -is [hashtable] -and $snapshot.Received -is [DateTime] -and $snapshot.Received -le $now -and ($now-$snapshot.Received).TotalSeconds -le 5
+    if(!$fresh){$snapshot=@{}}
+    $values=@{}
+    foreach($item in @(
+        @('Mode',@('MANAGED_OWNER_RC1','OBSERVED_READ_ONLY_RC1','FAKE_ONLY_RC1')),
+        @('State',@('Disconnected','Connecting','AuthPending','Ready','Fault','Reconnecting')),
+        @('Alive',@('observed_alive','observed_exited')),
+        @('Activity',@('working','hold','idle'))
+    )){
+        $v=$snapshot[$item[0]]
+        $values[$item[0]]=if($v -is [string] -and $v -cin $item[1]){Get-RdcOwnerDialogText ('diagnostic.value.'+$v.Replace('_','')) $unknown}else{$unknown}
+    }
+    if($version -cnotmatch '\A[0-9]{1,9}(\.[0-9]{1,9}){2}( RC[1-9][0-9]{0,3})?\z'){$version=$unknown}
+    if($windows -cnotmatch '\AWindows (10|11|[0-9]{1,3}\.[0-9]{1,3})( [0-9]{2}H[12])? \([0-9]{4,9}(\.[0-9]{1,9})?\)\z'){$windows=$unknown}
+    $actual=if($snapshot.Alive -ceq 'observed_alive' -and $snapshot.RemoteVersion -is [string] -and $snapshot.RemoteVersion -cmatch '\A[0-9]{1,9}(\.[0-9]{1,9}){2}\z'){$snapshot.RemoteVersion}else{$unknown}
+    $auth=$unknown;$authTone='neutral'
+    if($snapshot.Alive -ceq 'observed_alive'){
+        if($snapshot.State -ceq 'Ready' -and (($snapshot.Mode -ceq 'MANAGED_OWNER_RC1' -and $snapshot.Transport -ceq 'MANAGED_READY') -or ($snapshot.Mode -ceq 'OBSERVED_READ_ONLY_RC1' -and $snapshot.Transport -ceq 'OBSERVED_READY'))){
+            $auth=Get-RdcOwnerDialogText 'diagnostic.value.authorized' 'Подтверждена';$authTone='good'
+        }elseif($snapshot.State -ceq 'AuthPending'){
+            $auth=Get-RdcOwnerDialogText 'diagnostic.value.authRequired' 'Требуется вход';$authTone='warn'
+        }
+    }
+    if($snapshot.Quiet -eq $true -and $snapshot.Mode -ceq 'MANAGED_OWNER_RC1' -and $snapshot.Alive -ceq 'observed_alive' -and $snapshot.State -ceq 'Reconnecting'){
+        # Same display-only quiet lease rule as the main window and tray.
+        $values.State=Get-RdcOwnerDialogText 'diagnostic.value.Ready' 'Подключён'
+        if($snapshot.AccountEvidence -eq $true){$auth=Get-RdcOwnerDialogText 'diagnostic.value.authorized' 'Подтверждена';$authTone='good'}
+    }
+    if($snapshot.SessionRenewed -eq $true -and $snapshot.Mode -ceq 'MANAGED_OWNER_RC1' -and $snapshot.Alive -ceq 'observed_alive' -and $snapshot.State -cne 'AuthPending' -and !$snapshot.AuthFailure){
+        $auth=Get-RdcOwnerDialogText 'diagnostic.value.sessionRenewed' 'Сессия обновлена';$authTone='good'
+    }
+    if($snapshot.Mode -ceq 'MANAGED_OWNER_RC1' -and $snapshot.State -ceq 'Fault'){
+        switch -CaseSensitive ($snapshot.AuthFailure){
+            'Remote session expired' {$auth=Get-RdcOwnerDialogText 'diagnostic.value.sessionExpired' 'Сессия истекла';$authTone='bad'}
+            'Remote authorization timed out' {$auth=Get-RdcOwnerDialogText 'diagnostic.value.authorizationTimeout' 'Время истекло';$authTone='bad'}
+        }
+    }
+    $hostState=if($fresh){Get-RdcOwnerDialogText 'diagnostic.value.hostRunning' 'Запущен'}else{$unknown}
+    $snapshotTime=if($fresh){$snapshot.Received.ToUniversalTime().ToString('yyyy-MM-dd HH:mm:ss',[Globalization.CultureInfo]::InvariantCulture)+' UTC'}else{$unknown}
+    $processTone=switch -CaseSensitive ($snapshot.Alive){'observed_alive'{'good'} 'observed_exited'{'neutral'} default{'neutral'}}
+    $stateTone=switch -CaseSensitive ($snapshot.State){'Ready'{'good'} 'Fault'{'bad'} {$_ -cin @('Connecting','Reconnecting','AuthPending')}{'warn'} default{'neutral'}}
+    if($snapshot.Quiet -eq $true -and $snapshot.Mode -ceq 'MANAGED_OWNER_RC1' -and $snapshot.Alive -ceq 'observed_alive' -and $snapshot.State -ceq 'Reconnecting'){$stateTone='good'}
+    $activityTone=if($snapshot.Activity -ceq 'working'){'good'}elseif($snapshot.Activity -ceq 'hold'){'warn'}else{'neutral'}
+    $helpPid=$unknown
+    if($snapshot.Alive -ceq 'observed_alive' -and $snapshot.Pid -is [int] -and $snapshot.Pid -gt 0){$helpPid=[string]$snapshot.Pid}
+    $rows=@(
+        [pscustomobject]@{Label=(Get-RdcOwnerDialogText 'diagnostic.relay' 'Версия RDC Relay: ').TrimEnd(':',' ');Value=$version;Tone='neutral';Export=$true}
+        [pscustomobject]@{Label=(Get-RdcOwnerDialogText 'diagnostic.windows' 'Windows: ').TrimEnd(':',' ');Value=$windows;Tone='neutral';Export=$true}
+        [pscustomobject]@{Label=(Get-RdcOwnerDialogText 'diagnostic.actual' 'Версия Remote: ').TrimEnd(':',' ');Value=$actual;Tone='neutral';Export=$true}
+        [pscustomobject]@{Label=(Get-RdcOwnerDialogText 'diagnostic.host' 'Host: ').TrimEnd(':',' ');Value=$hostState;Tone=$(if($fresh){'good'}else{'neutral'});Export=$true}
+        [pscustomobject]@{Label=(Get-RdcOwnerDialogText 'diagnostic.mode' 'Режим: ').TrimEnd(':',' ');Value=$values.Mode;Tone='neutral';Export=$true}
+        [pscustomobject]@{Label=(Get-RdcOwnerDialogText 'diagnostic.process' 'Состояние Remote: ').TrimEnd(':',' ');Value=$values.Alive;Tone=$processTone;Export=$true}
+        [pscustomobject]@{Label='PID Remote';Value=$helpPid;Tone='neutral';Export=$false}
+        [pscustomobject]@{Label=(Get-RdcOwnerDialogText 'diagnostic.connection' 'Соединение: ').TrimEnd(':',' ');Value=$values.State;Tone=$stateTone;Export=$true}
+        [pscustomobject]@{Label=(Get-RdcOwnerDialogText 'diagnostic.auth' 'Авторизация: ').TrimEnd(':',' ');Value=$auth;Tone=$authTone;Export=$true}
+        [pscustomobject]@{Label=(Get-RdcOwnerDialogText 'diagnostic.activity' 'Активность: ').TrimEnd(':',' ');Value=$values.Activity;Tone=$activityTone;Export=$true}
+        [pscustomobject]@{Label=(Get-RdcOwnerDialogText 'diagnostic.snapshot' 'Снимок состояния: ').TrimEnd(':',' ');Value=$snapshotTime;Tone='neutral';Export=$true}
+    )
+    $export=[string]::Join([Environment]::NewLine,[string[]]@($rows|Where-Object Export|ForEach-Object{$_.Label+': '+$_.Value}))
+    $display=[string]::Join([Environment]::NewLine,[string[]]@($rows|ForEach-Object{$_.Label+': '+$_.Value}))
+    return [pscustomobject]@{Export=$export;Display=$display;Rows=$rows}
+}
+
+function New-RdcOwnerHelpDialog([string]$content,[string]$copyReport='',$diagnosticRows=$null) {
     $dialog=New-Object Windows.Forms.Form
     $dialog.Name='rc1-help-dialog'
     $dialog.Text=(Get-RdcOwnerDialogText 'help.dialog.title' 'RDC Relay — справка')
@@ -7500,7 +7716,8 @@ function New-RdcOwnerHelpDialog([string]$content) {
     $helpIcon.Name='rc1-help-question-icon'
     $helpIcon.Image=([Drawing.SystemIcons]::Question).ToBitmap()
     $helpIcon.Size=[Drawing.Size]::new(32,32)
-    $helpIcon.SizeMode=[Windows.Forms.PictureBoxSizeMode]::CenterImage
+    $helpIcon.SizeMode=[Windows.Forms.PictureBoxSizeMode]::Zoom
+    $helpIcon.Add_Disposed({param($sender,$e) if($sender.Image){$sender.Image.Dispose()}})
     $helpIcon.Margin=[Windows.Forms.Padding]::new(0,0,12,0)
     $helpIcon.TabStop=$false
     $helpIcon.AccessibleDescription=(Get-RdcOwnerDialogText 'help.dialog.iconAccessible' 'Стандартный значок вопроса.')
@@ -7532,14 +7749,78 @@ function New-RdcOwnerHelpDialog([string]$content) {
     $body.ForeColor=$dialog.ForeColor
     $body.Font=$dialog.Font
     $body.Margin=[Windows.Forms.Padding]::new(0,0,0,8)
-    [void]$layout.Controls.Add($body,0,1)
+    if($diagnosticRows){
+        $body.Dispose()
+        $body=New-Object Windows.Forms.TableLayoutPanel
+        $body.Name='rc1-help-diagnostics'
+        $body.Dock=[Windows.Forms.DockStyle]::Fill
+        $body.Margin=[Windows.Forms.Padding]::new(0)
+        $body.Padding=[Windows.Forms.Padding]::new(24,10,24,10)
+        $body.ColumnCount=2
+        $body.RowCount=$diagnosticRows.Count
+        $body.AutoScroll=$false
+        $body.BackColor=[Drawing.Color]::FromArgb(18,20,23)
+        [void]$body.ColumnStyles.Add([Windows.Forms.ColumnStyle]::new([Windows.Forms.SizeType]::Percent,44))
+        [void]$body.ColumnStyles.Add([Windows.Forms.ColumnStyle]::new([Windows.Forms.SizeType]::Percent,56))
+        for($i=0;$i -lt $diagnosticRows.Count;$i++){
+            $row=$diagnosticRows[$i]
+            [void]$body.RowStyles.Add([Windows.Forms.RowStyle]::new([Windows.Forms.SizeType]::Absolute,26))
+            $label=New-Object Windows.Forms.Label
+            $label.Text=[string]$row.Label
+            $label.Dock='Fill';$label.TextAlign='MiddleLeft'
+            $label.Margin=[Windows.Forms.Padding]::new(0)
+            $label.ForeColor=$dialog.ForeColor
+            $value=New-Object Windows.Forms.Label
+            $value.Name='rc1-help-value-'+$i
+            $value.Text=[string]$row.Value
+            $value.Dock='Fill';$value.TextAlign='MiddleRight'
+            $value.Margin=[Windows.Forms.Padding]::new(0)
+            $value.AccessibleName=$label.Text+': '+$value.Text
+            $value.ForeColor=if([Windows.Forms.SystemInformation]::HighContrast){[Drawing.SystemColors]::WindowText}else{
+                switch -CaseSensitive ($row.Tone){
+                    'good' {[Drawing.Color]::PaleGreen}
+                    'warn' {[Drawing.Color]::Khaki}
+                    'bad' {[Drawing.Color]::LightCoral}
+                    default {[Drawing.Color]::Gainsboro}
+                }
+            }
+            if([Windows.Forms.SystemInformation]::HighContrast){$body.BackColor=[Drawing.SystemColors]::Window;$label.ForeColor=[Drawing.SystemColors]::WindowText}
+            [void]$body.Controls.Add($label,0,$i)
+            [void]$body.Controls.Add($value,1,$i)
+        }
+        # Content determines the fixed dialog height. Neither the grid nor
+        # its parent may scroll, including during initial WinForms autoscale.
+        $body.GrowStyle=[Windows.Forms.TableLayoutPanelGrowStyle]::FixedSize
+        $body.AutoSize=$false
+    }
+    if($diagnosticRows){
+        $frame=New-Object Windows.Forms.TableLayoutPanel
+        $frame.Name='rc1-help-diagnostic-frame';$frame.Dock='Fill';$frame.Margin=[Windows.Forms.Padding]::new(0)
+        $frame.ColumnCount=1;$frame.RowCount=3
+        [void]$frame.ColumnStyles.Add([Windows.Forms.ColumnStyle]::new([Windows.Forms.SizeType]::Percent,100))
+        [void]$frame.RowStyles.Add([Windows.Forms.RowStyle]::new([Windows.Forms.SizeType]::Absolute,1))
+        [void]$frame.RowStyles.Add([Windows.Forms.RowStyle]::new([Windows.Forms.SizeType]::Percent,100))
+        [void]$frame.RowStyles.Add([Windows.Forms.RowStyle]::new([Windows.Forms.SizeType]::Absolute,1))
+        foreach($i in @(0,2)){
+            $rail=New-Object Windows.Forms.Panel
+            $rail.Name='rc1-help-purple-rail-'+$i;$rail.Dock='Fill';$rail.Margin=[Windows.Forms.Padding]::new(0)
+            $rail.BackColor=if([Windows.Forms.SystemInformation]::HighContrast){[Drawing.SystemColors]::WindowText}else{[Drawing.Color]::FromArgb(123,95,162)}
+            [void]$frame.Controls.Add($rail,0,$i)
+        }
+        [void]$frame.Controls.Add($body,0,1)
+        [void]$layout.Controls.Add($frame,0,1)
+    }else{[void]$layout.Controls.Add($body,0,1)}
 
-    # Keep the journal action at the left edge and Close at the right.
+    # Keep both active actions together on the left, Close on the right.
     $buttons=New-Object Windows.Forms.TableLayoutPanel
     $buttons.Name='rc1-help-buttons'
     $buttons.Dock=[Windows.Forms.DockStyle]::Fill
-    $buttons.ColumnCount=2
+    $hasReport=$OwnerGui -and ![string]::IsNullOrEmpty($copyReport)
+    $buttons.ColumnCount=if($hasReport){3}else{2}
     $buttons.RowCount=1
+    if($hasReport){
+        [void]$buttons.ColumnStyles.Add([Windows.Forms.ColumnStyle]::new([Windows.Forms.SizeType]::Absolute,172))
+    }
     [void]$buttons.ColumnStyles.Add([Windows.Forms.ColumnStyle]::new([Windows.Forms.SizeType]::Percent,100))
     [void]$buttons.ColumnStyles.Add([Windows.Forms.ColumnStyle]::new([Windows.Forms.SizeType]::Absolute,96))
     $buttons.Padding=[Windows.Forms.Padding]::new(0,8,0,0)
@@ -7566,7 +7847,30 @@ function New-RdcOwnerHelpDialog([string]$content) {
     $close.DialogResult=[Windows.Forms.DialogResult]::OK
     $close.Margin=[Windows.Forms.Padding]::new(0)
     [void]$buttons.Controls.Add($showJournal,0,0)
-    [void]$buttons.Controls.Add($close,1,0)
+    if($hasReport){
+        $copy=New-Object RdcModalButton
+        $copy.AmbientShadow=[bool]$OwnerGui
+        $copy.Name='rc1-help-copy-report'
+        $copy.Text=(Get-RdcOwnerDialogText 'diagnostic.copy' 'Копировать отчёт')
+        $copy.AccessibleName=$copy.Text
+        $copy.Size=[Drawing.Size]::new(192,34)
+        $copy.Margin=[Windows.Forms.Padding]::new(0)
+        $copy.Anchor=[Windows.Forms.AnchorStyles]::Top -bor [Windows.Forms.AnchorStyles]::Left
+        $copy.Tag=$copyReport
+        $copy.Add_Click({
+            param($sender,$e)
+            try{
+                [Windows.Forms.Clipboard]::SetText([string]$sender.Tag,[Windows.Forms.TextDataFormat]::UnicodeText)
+                $sender.Text=Get-RdcOwnerDialogText 'diagnostic.copied' 'Скопировано'
+            }catch{
+                $sender.Text=Get-RdcOwnerDialogText 'diagnostic.copyFailed' 'Повторить копирование'
+            }
+            $sender.AccessibleName=$sender.Text
+            $sender.Invalidate()
+        })
+        [void]$buttons.Controls.Add($copy,1,0)
+    }
+    [void]$buttons.Controls.Add($close,($buttons.ColumnCount-1),0)
     [void]$layout.Controls.Add($buttons,0,2)
     if($OwnerGui){
         # Extend the action row into the existing 24px horizontal gutter.
@@ -7580,10 +7884,72 @@ function New-RdcOwnerHelpDialog([string]$content) {
         }
         $buttons.Padding=[Windows.Forms.Padding]::new(3,8,3,0)
     }
+    if($diagnosticRows){
+        # Full-width rails and dark content, with the main-window interior gutter.
+        $layout.Padding=[Windows.Forms.Padding]::new(0,20,0,16)
+        $frame.Margin=[Windows.Forms.Padding]::new(0)
+        $headingRow.Margin=[Windows.Forms.Padding]::new(24,0,24,0)
+        $buttons.Margin=[Windows.Forms.Padding]::new(21,0,21,0)
+    }
     $dialog.Controls.Add($layout)
     # Same vertical rhythm and maximum client height as the accepted
     # 600x325 Account Switch dialog. Measure the actual wrapped text instead
     # of estimating by character count. Long help scrolls, never clips.
+    if($diagnosticRows){
+        # Use actual font metrics and already-scaled chrome, not the available
+        # client height. Refit after native handle creation and DPI autoscaling.
+        $fitDiagnosticContent={
+            param($sender,$e)
+            $outer=$sender.Controls['rc1-help-layout']
+            if(!$outer){return}
+            $middle=$outer.Controls['rc1-help-diagnostic-frame']
+            if(!$middle){return}
+            $grid=$middle.Controls['rc1-help-diagnostics']
+            if(!$grid -or $grid.RowCount -le 0){return}
+            $pitch=[Math]::Max($grid.Font.Height+4,[int][Math]::Round($grid.Font.Height*26.0/18.0))
+            $gutter=[Math]::Max(8,[int][Math]::Round($grid.Font.Height*10.0/18.0))
+            $contentHeight=$grid.RowCount*$pitch+2*$gutter
+            $rail=[Math]::Max(1,[int][Math]::Round($grid.Font.Height/18.0))
+            $head=[int][Math]::Ceiling($outer.RowStyles[0].Height)
+            $foot=[int][Math]::Ceiling($outer.RowStyles[2].Height)
+            $targetHeight=$outer.Padding.Vertical+$head+$foot+$contentHeight+2*$rail
+            $sender.SuspendLayout();$outer.SuspendLayout();$middle.SuspendLayout();$grid.SuspendLayout()
+            try{
+                $grid.Padding=[Windows.Forms.Padding]::new($grid.Padding.Left,$gutter,$grid.Padding.Right,$gutter)
+                foreach($style in $grid.RowStyles){$style.SizeType='Absolute';$style.Height=$pitch}
+                $middle.RowStyles[0].Height=$rail
+                $middle.RowStyles[2].Height=$rail
+                $middle.RowStyles[1].SizeType='Absolute'
+                $middle.RowStyles[1].Height=$contentHeight
+                $outer.RowStyles[1].SizeType='Absolute'
+                $outer.RowStyles[1].Height=$contentHeight+2*$rail
+                if($sender.ClientSize.Height -ne $targetHeight){
+                    $sender.ClientSize=[Drawing.Size]::new($sender.ClientSize.Width,$targetHeight)
+                }
+            }finally{
+                $grid.ResumeLayout($true);$middle.ResumeLayout($true);$outer.ResumeLayout($true);$sender.ResumeLayout($true)
+            }
+        }
+        $dialog.Add_Load($fitDiagnosticContent)
+        $dialog.Add_Shown($fitDiagnosticContent)
+        $dialog.Add_FontChanged($fitDiagnosticContent)
+        if($dialog.GetType().GetEvent('DpiChanged')){
+            # DpiChanged fires during framework autoscaling. Refit afterwards.
+            $dialog.Add_DpiChanged({
+                param($sender,$e)
+                if(!$sender.IsDisposed -and $sender.IsHandleCreated){
+                    [void]$sender.BeginInvoke([Action]{
+                        if($script:ownerAboutContext -and !$script:ownerAboutContext.Dialog.IsDisposed){
+                            $d=$script:ownerAboutContext.Dialog
+                            $d.Tag.Invoke($d,[EventArgs]::Empty)
+                        }
+                    })
+                }
+            })
+        }
+        $dialog.Tag=$fitDiagnosticContent
+        & $fitDiagnosticContent $dialog ([EventArgs]::Empty)
+    }else{
     $measureWidth=[Math]::Max(320,$dialog.ClientSize.Width-80)
     $textFlags=([Windows.Forms.TextFormatFlags]::WordBreak -bor
         [Windows.Forms.TextFormatFlags]::TextBoxControl -bor
@@ -7595,15 +7961,65 @@ function New-RdcOwnerHelpDialog([string]$content) {
     $dialog.ClientSize=[Drawing.Size]::new(
         $dialog.ClientSize.Width,
         [Math]::Max(220,[Math]::Min(325,$neededHeight)))
+    }
     $dialog.AcceptButton=$close
     $dialog.CancelButton=$close
     $dialog.ActiveControl=$close
     return $dialog
 }
-function Show-RdcOwnerHelp([string]$content) {
-    $helpDialog=New-RdcOwnerHelpDialog $content
-    try { return $helpDialog.ShowDialog($form) }
-    finally { $helpDialog.Dispose() }
+# Repaint in place from the same sanitized snapshot; copy always matches
+# the visible values. No new IPC, network calls or control recreation.
+function Update-RdcOwnerHelpDiagnostics($dialog,$report) {
+    if(!$dialog -or $dialog.IsDisposed -or !$report){return}
+    $grid=$dialog.Controls.Find('rc1-help-diagnostics',$true)
+    $copy=$dialog.Controls.Find('rc1-help-copy-report',$true)
+    if($grid.Count -ne 1 -or $copy.Count -ne 1 -or $grid[0].RowCount -ne $report.Rows.Count){return}
+    for($i=0;$i -lt $report.Rows.Count;$i++){
+        $row=$report.Rows[$i]
+        $label=$grid[0].GetControlFromPosition(0,$i)
+        $value=$grid[0].GetControlFromPosition(1,$i)
+        $color=if([Windows.Forms.SystemInformation]::HighContrast){[Drawing.SystemColors]::WindowText}else{
+            switch -CaseSensitive ($row.Tone){
+                'good' {[Drawing.Color]::PaleGreen}
+                'warn' {[Drawing.Color]::Khaki}
+                'bad' {[Drawing.Color]::LightCoral}
+                default {[Drawing.Color]::Gainsboro}
+            }
+        }
+        if($label.Text -cne $row.Label){$label.Text=$row.Label}
+        if($value.Text -cne $row.Value){$value.Text=$row.Value}
+        if($value.ForeColor -ne $color){$value.ForeColor=$color}
+        $accessible=$label.Text+': '+$value.Text
+        if($value.AccessibleName -cne $accessible){$value.AccessibleName=$accessible}
+    }
+    $copy[0].Tag=$report.Export
+}
+function Show-RdcOwnerHelp([string]$content,[string]$copyReport='',$diagnosticRows=$null) {
+    if($script:ownerAboutOpen){return}
+    $helpDialog=New-RdcOwnerHelpDialog $content $copyReport $diagnosticRows
+    $script:ownerAboutOpen=$true
+    $refresh=$null
+    try{
+        if($diagnosticRows){
+            $refresh=New-Object Windows.Forms.Timer
+            $refresh.Interval=500
+            $script:ownerAboutContext=@{Dialog=$helpDialog;Version=$appVersion;Windows=(Get-RdcOwnerWindowsVersion)}
+            $refresh.Add_Tick({
+                param($sender,$e)
+                $ctx=$script:ownerAboutContext
+                if(!$ctx -or $ctx.Dialog.IsDisposed){$sender.Stop();return}
+                $report=Get-RdcOwnerDiagnosticReport $script:ownerDiagnosticSnapshot $ctx.Version $ctx.Windows $false ([DateTime]::UtcNow)
+                Update-RdcOwnerHelpDiagnostics $ctx.Dialog $report
+            })
+            $refresh.Start()
+        }
+        return $helpDialog.ShowDialog($form)
+    }finally{
+        if($refresh){$refresh.Stop();$refresh.Dispose()}
+        $script:ownerAboutContext=$null
+        $script:ownerAboutOpen=$false
+        $helpDialog.Dispose()
+    }
 }
 function Get-RdcOwnerJournalText {
     if($OwnerGui){
@@ -8190,35 +8606,9 @@ function Show-RdcAbout {
         'Повторные запуски обычно используют сохранённую сессию. ' + $nl + $nl +
         'Пароли и токены эта оболочка не копирует и не хранит.'
     if ($OwnerGui) {
-        if($script:ownerObservedMode){
-            $helpText = 'RDC Relay 1.6.0' + $nl + $nl +
-              'Найден уже работающий Desktop Commander Remote. Приложение показывает его состояние, не прерывая подключение.' + $nl + $nl +
-              'Закрытие окна закрывает только GUI; Host и Remote продолжают работать.' + $nl +
-              'Повторное открытие через трей восстанавливает состояние и журнал.' + $nl +
-              'Полное завершение RDC Relay через трей не отключает ранее запущенный Remote.'
-        }elseif($script:ownerManagedMode){
-            $helpText = 'RDC Relay 1.6.0' + $nl + $nl +
-              'Host запускает Desktop Commander Remote (latest).' + $nl + $nl +
-              'Закрытие окна закрывает только GUI; Host и Remote продолжают работать.' + $nl +
-              'Повторное открытие через трей восстанавливает состояние и журнал.' + $nl +
-              'Статистику вызовов при необходимости можно подключить повторно в меню «Аккаунт».'
-        }else{
-            $helpText = 'RDC Relay 1.6.0' + $nl + $nl +
-              'Режим проверки: Desktop Commander Remote не подключён.' + $nl +
-              'Закрытие окна закрывает только GUI; Host продолжает работать.' + $nl +
-              'Повторное открытие через трей восстанавливает состояние и журнал.'
-        }
-        # Locale is presentation-only: translate complete mode-specific help content
-        # after choosing the existing trusted Owner mode, never by Host/IPC text.
-        $helpKey=if($script:ownerObservedMode){'help.owner.observed'
-        }elseif($script:ownerManagedMode){'help.owner.managed'}else{'help.owner.fake'}
-        $helpText=(Get-RdcOwnerDialogText $helpKey $helpText).Replace('{nl}',$nl)
-        # Diagnostics belong in About, not the compact RC1 footer.
-        $helpPid=if([int]$script:ownerRemotePid -gt 0){[string][int]$script:ownerRemotePid}else{'—'}
-        $helpText += $nl + $nl + 'PID Remote: ' + $helpPid
-    }
-    if ($OwnerGui) {
-        [void](Show-RdcOwnerHelp $helpText)
+        $windows=Get-RdcOwnerWindowsVersion
+        $report=Get-RdcOwnerDiagnosticReport $script:ownerDiagnosticSnapshot $appVersion $windows $false ([DateTime]::UtcNow)
+        [void](Show-RdcOwnerHelp $report.Display $report.Export $report.Rows)
     }else{
         [Windows.Forms.MessageBox]::Show(
             $helpText,

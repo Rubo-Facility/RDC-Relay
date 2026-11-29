@@ -140,7 +140,7 @@ internal static class RdcRc1CandidateLauncher {
    throw new InvalidOperationException("RC1_PORTABLE_MANIFEST_REQUIRED");
   var manifest=new JavaScriptSerializer().Deserialize<Dictionary<string,object>>(
    File.ReadAllText(manifestPath,new UTF8Encoding(false,true)));
-  if(!String.Equals(Convert.ToString(manifest["candidate"]),"1.6.0",StringComparison.Ordinal)||
+  if(!String.Equals(Convert.ToString(manifest["candidate"]),"1.6.1",StringComparison.Ordinal)||
      !String.Equals(Convert.ToString(manifest["kind"]),"FULL_HOST_GUI_V16_PUBLIC",StringComparison.Ordinal)||
      !String.Equals(Convert.ToString(manifest["ownerMode"]),"FULL_HOST_GUI_RC1",StringComparison.Ordinal)||
      !Convert.ToBoolean(manifest["installable"])||
@@ -211,7 +211,7 @@ internal static class RdcRc1CandidateLauncher {
    if(!File.Exists(marker))throw new InvalidOperationException("RC1_NO_MARKER");
    string content=File.ReadAllText(marker,Encoding.UTF8);
    var values=new JavaScriptSerializer().Deserialize<Dictionary<string,object>>(content);
-   if((string)values["candidate"]!="1.6.0" ||
+   if((string)values["candidate"]!="1.6.1" ||
       !Convert.ToBoolean(values["installable"]) ||
       !Convert.ToBoolean(values["liveRemoteEnabled"]) ||
       !Convert.ToBoolean(values["publishable"]) ||
