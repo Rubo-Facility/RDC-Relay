@@ -500,28 +500,38 @@ try{
  $footer=$layout.GetControlFromPosition(0,2);$footer.PerformLayout()
  $journal=$footer.GetControlFromPosition(0,0);$close=$footer.GetControlFromPosition(2,0)
  $frame=$layout.GetControlFromPosition(0,1);$frame.PerformLayout()
- $hostPanel=$frame.GetControlFromPosition(0,1);$hostPanel.PerformLayout()
- $grid=$hostPanel.Controls['rc1-help-diagnostics'];$grid.PerformLayout()
+ $grid=$frame.GetControlFromPosition(0,1);$grid.PerformLayout()
  Check ($grid.ColumnCount -eq 2 -and $grid.RowCount -eq 11 -and $grid.GetControlFromPosition(1,8).TextAlign -eq [Drawing.ContentAlignment]::MiddleRight -and $grid.GetControlFromPosition(1,8).Text -ceq 'Confirmed') 'diagnostic rows right aligned and auth shown explicitly'
  Check ($footer.ColumnCount -eq 3 -and $journal.Right -le $copy.Left -and ($copy.Left-$journal.Right) -le 18 -and $copy.Right -le $close.Left -and $close.Right -le $footer.ClientSize.Width -and $copyHelp.AcceptButton -eq $close) 'all three diagnostic dialog actions fit without overlap; Close stays default'
  Check ($frame.GetControlFromPosition(0,0).Height -eq 1 -and $frame.GetControlFromPosition(0,2).Height -eq 1 -and $grid.BackColor.ToArgb() -eq [Drawing.Color]::FromArgb(18,20,23).ToArgb()) 'dark diagnostic surface bracketed by two thin rails'
  $heights=@($grid.GetRowHeights())
  Check (@($heights|Select-Object -Unique).Count -eq 1) 'all diagnostic row heights exactly equal'
- # Measure actual label/value rectangles after layout, not just row styles.
- $originalSize=$copyHelp.ClientSize
- foreach($delta in @(0,1,5,12,37,0)){
-  $copyHelp.ClientSize=[Drawing.Size]::new($originalSize.Width,$originalSize.Height+$delta)
-  $copyHelp.PerformLayout();$layout.PerformLayout();$frame.PerformLayout();$hostPanel.PerformLayout();$grid.PerformLayout()
-  $pitch=$grid.GetControlFromPosition(0,0).Height
-  $ok=$pitch -gt 0
-  for($i=0;$i -lt $grid.RowCount;$i++){
-   $l=$grid.GetControlFromPosition(0,$i);$v=$grid.GetControlFromPosition(1,$i)
-   $ok=$ok -and $l.Height -eq $pitch -and $v.Height -eq $pitch -and $l.Top -eq ($i*$pitch) -and $v.Top -eq $l.Top
-  }
-  $top=$grid.Top+$grid.GetControlFromPosition(0,0).Top
-  $bottom=$hostPanel.ClientSize.Height-($grid.Top+$grid.GetControlFromPosition(0,($grid.RowCount-1)).Bottom)
-  Check ($ok -and [Math]::Abs($top-$bottom) -le 1 -and $top -ge 8 -and $bottom -ge 8) ('equal actual row pitch and balanced outer text gutters at height delta '+$delta+' (top='+$top+' bottom='+$bottom+')')
+ # Show the real fixture offscreen so handle creation, font autoscaling,
+ # Load and Shown all run. Test real child rectangles and native scroll bits.
+ $copyHelp.StartPosition='Manual'
+ $copyHelp.Location=[Drawing.Point]::new(-10000,-10000)
+ $copyHelp.Show()
+ [Windows.Forms.Application]::DoEvents()
+ $baseFont=$copyHelp.Font
+ foreach($points in @(10,12,15,20,10)){
+  $font=[Drawing.Font]::new('Segoe UI',$points)
+  try{
+   $copyHelp.Font=$font
+   $copyHelp.PerformLayout();$layout.PerformLayout();$frame.PerformLayout();$grid.PerformLayout()
+   [Windows.Forms.Application]::DoEvents()
+   $pitch=$grid.GetControlFromPosition(0,0).Height
+   $top=$grid.GetControlFromPosition(0,0).Top
+   $bottom=$grid.ClientSize.Height-$grid.GetControlFromPosition(0,($grid.RowCount-1)).Bottom
+   $ok=$pitch -ge $grid.Font.Height+4
+   for($i=0;$i -lt $grid.RowCount;$i++){
+    $l=$grid.GetControlFromPosition(0,$i);$v=$grid.GetControlFromPosition(1,$i)
+    $ok=$ok -and $l.Height -eq $pitch -and $v.Height -eq $pitch -and $l.Top -eq ($top+$i*$pitch) -and $v.Top -eq $l.Top -and $l.Bottom -le $grid.ClientSize.Height -and $v.Bottom -le $grid.ClientSize.Height
+   }
+   Check ($ok -and $top -eq $bottom -and $top -ge 8 -and $grid.Bottom -le $frame.ClientSize.Height -and $footer.Bottom -le $layout.ClientSize.Height) ('all rows fit with exact symmetric gutters at font '+$points+' (top='+$top+' bottom='+$bottom+')')
+   Check (!$copyHelp.AutoScroll -and !$layout.AutoScroll -and !$frame.AutoScroll -and !$grid.AutoScroll -and !$grid.VerticalScroll.Visible -and !$grid.HorizontalScroll.Visible) ('no diagnostic scrolling at font '+$points)
+  }finally{$copyHelp.Font=$baseFont;$font.Dispose()}
  }
+ $copyHelp.Hide()
  $fixture.state='Reconnecting';$fixture.status='Remote channel unconfirmed; awaiting new connectivity evidence';$fixture.transportReady='not_connected';$fixture.toolActivity='hold'
  $next=Get-RdcOwnerDiagnosticReport (New-RdcOwnerDiagnosticSnapshot $fixture 'MANAGED_OWNER_RC1' ([DateTime]::UtcNow) '   - Version: 0.3.4' $true) '1.6.0' 'Windows 11 25H2 (26200.9974)' $false ([DateTime]::UtcNow)
  Update-RdcOwnerHelpDiagnostics $copyHelp $next
