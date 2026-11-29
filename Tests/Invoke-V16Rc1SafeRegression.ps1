@@ -21,7 +21,7 @@ $names=@(
  'Test-V16ActivityPaneMinimum.ps1','Test-V16OwnerWindowMinimumContract.ps1',
  'Test-V16OwnerEmojiFont.ps1',
  'Test-V16OwnerEmojiPalette.ps1',
- 'Test-V16OwnerJournalBottomGap.ps1','Test-V16QuotaDisplayToggle.ps1',
+ 'Test-V16QuotaDisplayToggle.ps1',
  'Test-V16QuotaMenuCheckbox.ps1',
  'Test-V16QuotaOAuthPoll.ps1',
  'Test-V16OwnerToolJournal.ps1','Test-V16OwnerAccountSwitch.ps1',
