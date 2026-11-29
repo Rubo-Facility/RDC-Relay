@@ -1172,6 +1172,9 @@ public sealed class RdcOwnerRuntime : IDisposable {
  bool managedSessionAccepted=false,managedLogFaultReported=false,managedLogFinishFaultReported=false,managedParserFault=false;
  bool managedExitReported=false,managedCaptureSummaryReported=false;
  bool managedAuthPendingObserved=false,managedLaunchRollback=false;
+ // A terminal upstream authentication failure holds this owned generation.
+ // Only an explicit stop or a successfully launched replacement clears it.
+ string managedAuthFailure="";
  string[] managedPrerequisiteObservations;
  string[] managedAttemptSummary;
  string managedCompletionKind="unknown";
@@ -1897,7 +1900,7 @@ void RefreshTrayMenu(){
  public bool TryAutoStartManagedRemote(){
   lock(gate){
    if(disposed||exitRequested||WindowsEnding||observedMode||!managedMode||accountLogoutProcess!=null||
-      accountSwitchFaultLatched||!guiAuthenticated||guiState!="CONNECTED"||reopenAfterModeChange)return false;
+      accountSwitchFaultLatched||!String.IsNullOrEmpty(managedAuthFailure)||!guiAuthenticated||guiState!="CONNECTED"||reopenAfterModeChange)return false;
    if(!RdcOwnerAutoConnectPreference.Enabled(RdcOwnerAutoConnectPreference.CurrentPath)){autoStartPending=false;return false;}
    if(managedProcess!=null&&managedProcess.Running){autoStartPending=false;return true;}
    try{StartManagedRemote();autoStartPending=false;return true;}
@@ -2092,6 +2095,7 @@ void RefreshTrayMenu(){
    if(WindowsEnding)throw new InvalidOperationException("RC1_WINDOWS_ENDING");
    child.StartCaptured(npx,"--yes @wonderwhy-er/desktop-commander@latest remote",sourceRoot);
    managedProcess=child;managedLogSessions=sessions;
+   managedAuthFailure="";
    managedLogPump=new RdcOwnerLogPump(child.ReadCaptured,sink);
    sink=null;sessions=null;
    managedSessionAccepted=false;managedLogFaultReported=false;managedLogFinishFaultReported=false;managedParserFault=false;
@@ -2276,7 +2280,7 @@ void RefreshTrayMenu(){
    throw new InvalidOperationException("RC1_NO_MANAGED_REMOTE");
   if(!managedProcess.StopOwnedOnly(10000))
    throw new InvalidOperationException("RC1_OWNED_REMOTE_SURVIVORS");
-  autoStartPending=false;
+  autoStartPending=false;managedAuthFailure="";
   managedAccount="";managedDeviceName="";managedDeviceId="";managedBornUtcTicks=0;
   managedBannerArt.Clear();managedBannerScanned=0;
    managedStartupHeader.Clear();managedStartupComplete=false;managedStartupScanned=0;
@@ -2457,6 +2461,18 @@ void RefreshTrayMenu(){
   next="";
   if(String.IsNullOrWhiteSpace(line))return "";
   string statusLine=RemoteStatusText(line);
+  // v0.3.4 RemoteChannel.handleSignedOut prints this terminal line only
+  // AFTER its own session restoration attempt has failed. Generic 401,
+  // refresh debug messages, and ordinary channel loss are not this proof.
+  if(String.Equals(statusLine.TrimEnd().TrimEnd('.'),"Remote session expired and could not be renewed",StringComparison.OrdinalIgnoreCase)){
+   next="Fault";return "Remote session expired";
+  }
+  // DeviceAuthenticator's exact local timeout, surfaced by device.start.
+  // Do not classify arbitrary server-provided error descriptions as auth.
+  if(String.Equals(statusLine.TrimEnd(),"Device startup failed: Authorization timeout - user did not authorize within the time limit",StringComparison.OrdinalIgnoreCase)||
+     String.Equals(statusLine.TrimEnd(),"- ❌ Device startup failed: Authorization timeout - user did not authorize within the time limit",StringComparison.OrdinalIgnoreCase)){
+   next="Fault";return "Remote authorization timed out";
+  }
   // Negative evidence must be consumed immediately, even while the private
   // Job is still alive. These signatures match the proven legacy classifier.
   if(HasRemoteStatus(statusLine,"Failed to update device status:")||
@@ -2466,7 +2482,6 @@ void RefreshTrayMenu(){
   if(HasRemoteStatus(statusLine,"Channel error:")||
      HasRemoteStatus(statusLine,"Channel closed")||
      HasRemoteStatus(statusLine,"Device marked as offline")||
-     HasRemoteStatus(statusLine,"Remote session expired and could not be renewed")||
      HasRemoteStatus(statusLine,"Restart the terminal running Desktop Commander to reconnect")||
      HasRemoteStatus(statusLine,"This device is now offline for remote calls")||
      HasRemoteStatus(statusLine,"Device registered, but NOT reachable")||
@@ -2613,12 +2628,14 @@ void RefreshTrayMenu(){
     try{FinishManagedLog(0);}
     catch(Exception error){if(!managedLogFinishFaultReported){managedLogFinishFaultReported=true;Append("remote","managed log finalization pending: "+error.GetType().Name);}}
    }
-   if(managedState!="Disconnected"){
+   string finalState=String.IsNullOrEmpty(managedAuthFailure)?"Disconnected":"Fault";
+   string finalDetail=String.IsNullOrEmpty(managedAuthFailure)?"Host-owned Remote process exited":managedAuthFailure;
+   if(managedState!=finalState||managedDetail!=finalDetail||managedBornUtcTicks!=0){
     if(!managedExitReported)Append("remote","completion: cmd_exit=unknown (finalization pending or unavailable)");
     managedAccount="";managedDeviceName="";managedDeviceId="";managedBornUtcTicks=0;
     managedBannerArt.Clear();managedBannerScanned=0;
    managedStartupHeader.Clear();managedStartupComplete=false;managedStartupScanned=0;
-    managedState="Disconnected";managedDetail="Host-owned Remote process exited";
+    managedState=finalState;managedDetail=finalDetail;
     remoteSupervisor.ManagedStatus(0,false,managedState,managedDetail);
     Append("remote","owned Job no longer running");
    }
@@ -2735,6 +2752,16 @@ void RefreshTrayMenu(){
      ObserveManagedDeliveryRecovery(cleanLine,marker);
      remoteSupervisor.AddSyntheticLogLine(marker);
      if(next!=""){
+      bool terminalAuth=marker=="Remote session expired"||marker=="Remote authorization timed out";
+      if(terminalAuth){
+       managedAuthFailure=marker;
+       autoStartPending=false;
+       managedReadyEvidenceUtc=DateTime.MinValue;
+       managedQuotaIdleAccount="";ClearManagedDeliveryRecovery();
+      }
+      // Terminal sessionLost is not a transient channel incident. Stale
+      // Ready, offline/status-write markers and tool receipts cannot clear it.
+      if(!String.IsNullOrEmpty(managedAuthFailure)&&!terminalAuth)continue;
       NoteManagedTransportTransition(cleanLine,next);
       // A bookkeeping failure is not proof that an established transport died.
       // Do not replace an existing stronger fault with a weaker observation.

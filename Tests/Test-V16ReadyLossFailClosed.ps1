@@ -55,7 +55,10 @@ foreach($line in @(
  'Desktop Commander Remote is connected but fixture suffix',
  '{"message":"Presence tracked (device fixture online)"}',
  'tool output: Presence tracked (device fixture online)',
- 'PRIVATE Channel closed inside tool output'
+ 'PRIVATE Channel closed inside tool output',
+ 'Remote session expired and could not be renewed PRIVATE_SENTINEL',
+ '{"message":"Remote session expired and could not be renewed."}',
+ '[DEBUG] Session restore failed: PRIVATE_SENTINEL'
 )){
  $argsForParser=[object[]]@($line,'')
  $category=[string]$method.Invoke($null,$argsForParser)

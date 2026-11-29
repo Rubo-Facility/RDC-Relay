@@ -208,7 +208,7 @@ $now=[DateTime]::new(2026,11,29,12,34,56,[DateTimeKind]::Utc)
 $remote=@{state='Ready';processAlive='observed_alive';transportReady='MANAGED_READY';toolActivity='idle';processPid=987654;status='PRIVATE_STATUS';tail=@('PRIVATE_LOG');user='PRIVATE_EMAIL';deviceId='PRIVATE_ID'}
 $header='   - Version:      0.3.4'
 $snap=New-RdcOwnerDiagnosticSnapshot $remote 'MANAGED_OWNER_RC1' $now $header
-Check ($snap.Count -eq 10 -and $snap.RemoteVersion -ceq '0.3.4' -and $snap.Pid -eq 987654) 'only ten bounded snapshot fields; actual startup version'
+Check ($snap.Count -eq 11 -and $snap.RemoteVersion -ceq '0.3.4' -and $snap.Pid -eq 987654) 'only eleven bounded snapshot fields; actual startup version'
 $script:diagCatalog=$en
 $report=Get-RdcOwnerDiagnosticReport $snap '1.6.0' 'Windows 11 25H2 (26200.9974)' $false $now
 $expected=[string]::Join([Environment]::NewLine,[string[]]@(
@@ -248,6 +248,14 @@ Check ($q.Export.Contains('Connection: Reconnecting') -and $q.Export.Contains('A
 $remote.state='Fault'
 $q=Get-RdcOwnerDiagnosticReport (New-RdcOwnerDiagnosticSnapshot $remote 'MANAGED_OWNER_RC1' $now $header $true) '1.6.0' '' $false $now
 Check ($q.Export.Contains('Connection: Fault') -and $q.Export.Contains('Authorization: Unknown')) 'real fault overrides account and quiet display'
+$remote.status='Remote session expired';$remote.processAlive='observed_exited'
+$q=Get-RdcOwnerDiagnosticReport (New-RdcOwnerDiagnosticSnapshot $remote 'MANAGED_OWNER_RC1' $now $header $true) '1.6.0' '' $false $now
+Check ($q.Export.Contains('Authorization: Session expired') -and $q.Export.Contains('Connection: Fault') -and $q.Export.Contains('Remote status: Not running') -and $q.Display.Contains('PID Remote: Unknown')) 'terminal auth reason remains visible without running process'
+$remote.status='Remote authorization timed out';$remote.processAlive='observed_alive'
+$script:diagCatalog=$ru
+$q=Get-RdcOwnerDiagnosticReport (New-RdcOwnerDiagnosticSnapshot $remote 'MANAGED_OWNER_RC1' $now $header) '1.6.0' '' $false $now
+Check ($q.Export.Contains('Авторизация: Время истекло') -and !$q.Export.Contains('987654')) 'localized auth timeout remains privacy safe'
+$script:diagCatalog=$en
 $os=Get-RdcOwnerWindowsVersion
 Check ($os -cmatch '\AWindows (10|11|[0-9]{1,3}\.[0-9]{1,3})( [0-9]{2}H[12])? \([0-9]{4,9}(\.[0-9]{1,9})?\)\z') 'real local Windows metadata available without Host assembly'
 

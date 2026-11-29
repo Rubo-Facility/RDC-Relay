@@ -18,6 +18,7 @@ $ru=[RdcUiLanguage]::LoadResources($source,'ru-RU')
 $en=[RdcUiLanguage]::LoadResources($source,'en-US')
 Check ($ru.Count -gt 0 -and $en.Count -gt 0) 'both catalogs loaded for journal behavior; parity checked by OwnerLanguage'
 $script:ownerUiTexts=$ru
+Check ((Format-Rc1JournalLine 22 'Remote session expired') -ceq '000022 │ ❌ Сессия Remote истекла; требуется переподключение' -and (Format-Rc1JournalLine 23 'Remote authorization timed out') -ceq '000023 │ ❌ Время авторизации Remote истекло') 'Russian terminal auth events localized'
 Check ((Format-Rc1JournalLine 21 'Remote status update failed') -ceq '000021 │ ⚠️ Ошибка обновления статуса Remote') 'Russian status-write failure is not channel unavailable'
 Check ((Get-Rc1JournalUiText 'journal.ack.switchAccountAccepted' '') -ceq
  'Host принял смену аккаунта; ожидается штатный выход и новый вход.' -and
@@ -30,6 +31,7 @@ Add-Rc1OwnerDetailedEvent 'Remote' (Format-Rc1JournalLine 9 'Remote connected')
 $oldLine=[string]$script:ownerDetailedJournal[0]
 Check ($oldLine.Contains('UTC / получено] [Remote]') -and $oldLine.EndsWith('🔌 Remote → подключён')) 'new Russian detailed entry stamped once with received time'
 $script:ownerUiTexts=$en
+Check ((Format-Rc1JournalLine 22 'Remote session expired') -ceq '000022 │ ❌ Remote session expired; reconnect required' -and (Format-Rc1JournalLine 23 'Remote authorization timed out') -ceq '000023 │ ❌ Remote authorization timed out') 'English terminal auth events localized'
 Check ((Format-Rc1JournalLine 21 'Remote status update failed') -ceq '000021 │ ⚠️ Remote status update failed') 'English status-write failure is not channel unavailable'
 Check ((Get-Rc1JournalUiText 'journal.ack.switchAccountAccepted' '') -ceq
  'Host accepted the account switch; waiting for the normal sign-out and new sign-in.' -and

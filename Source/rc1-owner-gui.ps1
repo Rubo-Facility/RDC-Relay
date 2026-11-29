@@ -86,6 +86,8 @@ function Format-Rc1JournalLine([long]$number,[string]$message) {
   'Remote tool failed' {return $gutter+'❌ '+(Get-Rc1JournalUiText 'journal.tool.operation' 'Операция')+' → '+$unknown}
   'Remote connected' {return $gutter+(Get-Rc1JournalUiText 'journal.event.remoteConnected' '🔌 Remote → подключён')}
   'Authentication pending' {return $gutter+(Get-Rc1JournalUiText 'journal.event.authenticationPending' '⏳ Авторизация → ожидание')}
+  'Remote session expired' {return $gutter+(Get-Rc1JournalUiText 'journal.event.sessionExpired' '❌ Сессия Remote истекла; требуется переподключение')}
+  'Remote authorization timed out' {return $gutter+(Get-Rc1JournalUiText 'journal.event.authorizationTimeout' '❌ Время авторизации Remote истекло')}
   'Remote status update failed' {return $gutter+(Get-Rc1JournalUiText 'journal.event.statusUpdateFailed' 'Remote status update failed')}
   'Remote channel unavailable' {return $gutter+(Get-Rc1JournalUiText 'journal.event.channelUnavailable' '❌ Канал Remote → недоступен')}
   'Remote start failed' {return $gutter+(Get-Rc1JournalUiText 'journal.event.remoteStartFailed' '❌ Запуск Remote → ошибка')}
@@ -230,6 +232,10 @@ function Get-Rc1OwnerCompletionKind([string]$value) {
 }
 function Get-Rc1OwnerConnectionText([string]$state,[string]$detail,[bool]$observed,[string]$activity='idle',[string]$completion='unknown') {
  # Presentation only: Host retains its technical state and permissions.
+ if(-not $observed -and $state -ceq 'Fault' -and $detail -cin @('Remote session expired','Remote authorization timed out')){
+  $name=if($detail -ceq 'Remote session expired'){Get-RdcOwnerUiText 'owner.connection.name.sessionExpired' 'Сессия истекла'}else{Get-RdcOwnerUiText 'owner.connection.name.authorizationTimeout' 'Время авторизации истекло'}
+  return @{Name=$name;Detail=(Get-RdcOwnerUiText 'owner.connection.detail.auth.retry' 'Переподключите или запустите Remote')}
+ }
  if(-not $observed -and $state -ceq 'Disconnected'){
   switch -CaseSensitive ($completion){
    'exit_before_ready' {return @{Name=(Get-RdcOwnerUiText 'owner.connection.name.fault' 'Ошибка связи');Detail=(Get-RdcOwnerUiText 'owner.completion.beforeReady' 'Remote завершился до подключения');CompletionFault=$true}}

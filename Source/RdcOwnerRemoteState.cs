@@ -216,7 +216,9 @@ public sealed class RdcOwnerRemoteState {
    cursor++;revision++;
    if(tail.Count==maxTail)tail.Dequeue();
    tail.Enqueue(cursor.ToString("D6")+" | "+text);
-   NoteToolActivity(text);
+   // Keep late tool events in the bounded journal, but never resurrect
+   // activity after a terminal auth failure for this managed generation.
+   if(!(managedMode&&state=="Fault"&&(status=="Remote session expired"||status=="Remote authorization timed out")))NoteToolActivity(text);
   }
  }
  public int PumpReader(TextReader fakeReader,int maxLines){

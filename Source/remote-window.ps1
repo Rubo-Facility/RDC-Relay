@@ -7559,7 +7559,7 @@ function Get-RdcOwnerWindowsVersion {
     }catch{return ''}
 }
 function New-RdcOwnerDiagnosticSnapshot($remote,[string]$mode,[DateTime]$received,[string]$startupHeader='',[bool]$accountEvidence=$false) {
-    $out=@{Received=$received;Mode='Unknown';State='Unknown';Alive='unknown';Transport='unknown';Activity='unknown';Pid=0;RemoteVersion='';Quiet=$false;AccountEvidence=$false}
+    $out=@{Received=$received;Mode='Unknown';State='Unknown';Alive='unknown';Transport='unknown';Activity='unknown';Pid=0;RemoteVersion='';Quiet=$false;AccountEvidence=$false;AuthFailure=''}
     if($mode -cnotin @('MANAGED_OWNER_RC1','OBSERVED_READ_ONLY_RC1','FAKE_ONLY_RC1') -or !$remote){return $out}
     $out.Mode=$mode
     if($mode -ceq 'FAKE_ONLY_RC1'){return $out}
@@ -7572,6 +7572,7 @@ function New-RdcOwnerDiagnosticSnapshot($remote,[string]$mode,[DateTime]$receive
         $v=$remote.($entry[1])
         if($v -is [string] -and $v -cin $entry[2]){$out[$entry[0]]=$v}
     }
+    if($mode -ceq 'MANAGED_OWNER_RC1' -and $out.State -ceq 'Fault' -and $remote.status -is [string] -and $remote.status -cin @('Remote session expired','Remote authorization timed out')){$out.AuthFailure=$remote.status}
     if($out.Alive -ceq 'observed_alive'){
         $out.Quiet=$mode -ceq 'MANAGED_OWNER_RC1' -and $out.State -ceq 'Reconnecting' -and $remote.status -ceq 'Remote channel unconfirmed; awaiting new connectivity evidence' -and $remote.ownership -ceq 'Owned'
         $out.AccountEvidence=$mode -ceq 'MANAGED_OWNER_RC1' -and $accountEvidence -and ($out.State -ceq 'Ready' -or $out.Quiet)
@@ -7615,6 +7616,12 @@ function Get-RdcOwnerDiagnosticReport($snapshot,[string]$version,[string]$window
         # Same display-only quiet lease rule as the main window and tray.
         $values.State=Get-RdcOwnerDialogText 'diagnostic.value.Ready' 'Подключён'
         if($snapshot.AccountEvidence -eq $true){$auth=Get-RdcOwnerDialogText 'diagnostic.value.authorized' 'Подтверждена';$authTone='good'}
+    }
+    if($snapshot.Mode -ceq 'MANAGED_OWNER_RC1' -and $snapshot.State -ceq 'Fault'){
+        switch -CaseSensitive ($snapshot.AuthFailure){
+            'Remote session expired' {$auth=Get-RdcOwnerDialogText 'diagnostic.value.sessionExpired' 'Сессия истекла';$authTone='bad'}
+            'Remote authorization timed out' {$auth=Get-RdcOwnerDialogText 'diagnostic.value.authorizationTimeout' 'Время истекло';$authTone='bad'}
+        }
     }
     $hostState=if($fresh){Get-RdcOwnerDialogText 'diagnostic.value.hostRunning' 'Запущен'}else{$unknown}
     $snapshotTime=if($fresh){$snapshot.Received.ToUniversalTime().ToString('yyyy-MM-dd HH:mm:ss',[Globalization.CultureInfo]::InvariantCulture)+' UTC'}else{$unknown}
