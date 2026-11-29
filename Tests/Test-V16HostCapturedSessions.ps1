@@ -51,8 +51,36 @@ try{
  Set-Field 'events' (New-Object 'System.Collections.Generic.List[System.Collections.Generic.Dictionary[string,object]]')
  Set-Field 'managedBannerArt' (New-Object 'System.Collections.Generic.List[string]')
  Set-Field 'managedStartupHeader' (New-Object 'System.Collections.Generic.List[string]')
+ # Execute the actual capture entry with an injected, inert scan callback.
+ # No real WMI, npx or Remote. Both late changes must prevent even the fake
+ # child launch. An initial refusal must not create/recover the log store.
+ $guardCapture=$runtime.GetType().GetMethod('StartManagedCaptureWithDiagnostics',$flags)
+ $require=[RdcOwnerRuntime].GetMethod('RequireRemoteAbsence',[Reflection.BindingFlags]'Static,NonPublic')
+ $presenceType=$require.GetParameters()[0].ParameterType
+ $script:absentEvidence=[Enum]::Parse($presenceType,'Absent')
+ $script:guardChecks=0
+ $script:denyAt=1
+ $script:denyEvidence=[Enum]::Parse($presenceType,'Unknown')
+ $scanGuard=[Action]{
+  $script:guardChecks++
+  $evidence=if($script:guardChecks -eq $script:denyAt){$script:denyEvidence}else{$script:absentEvidence}
+  [void]$require.Invoke($null,[object[]]@($evidence))
+ }
+ [IO.File]::WriteAllText($fake,"@echo off"+[Environment]::NewLine+'echo guard-fixture-only'+[Environment]::NewLine+'exit /b 9'+[Environment]::NewLine)
+ $denial=''
+ try{[void]$guardCapture.Invoke($runtime,[object[]]@([string]$fake,[string]$logs,$null,$scanGuard.PSObject.BaseObject))}catch{$denial=$_.Exception.GetBaseException().Message}
+ Check ($denial -ceq 'RC1_EXTERNAL_REMOTE_SCAN_UNAVAILABLE' -and $script:guardChecks -eq 1 -and $null -eq (Get-Field 'managedProcess') -and -not (Test-Path -LiteralPath $logs)) 'unknown before log recovery creates no store and launches no Job'
+ foreach($name in @('Present','Unknown')){
+  $script:guardChecks=0;$script:denyAt=2;$script:denyEvidence=[Enum]::Parse($presenceType,$name)
+  $denial=''
+  try{[void]$guardCapture.Invoke($runtime,[object[]]@([string]$fake,[string]$logs,$null,$scanGuard.PSObject.BaseObject))}catch{$denial=$_.Exception.GetBaseException().Message}
+  $expectedDenial=if($name -ceq 'Present'){'RC1_EXISTING_REMOTE_ADOPTED_NO_DUPLICATE'}else{'RC1_EXTERNAL_REMOTE_SCAN_UNAVAILABLE'}
+  Check ($denial -ceq $expectedDenial -and $script:guardChecks -eq 2 -and $null -eq (Get-Field 'managedProcess') -and $null -eq (Get-Field 'managedLogSessions') -and -not (Test-Path -LiteralPath (Join-Path $logs 'CurrentSession'))) ('absence becomes '+$name+' before spawn; no Job or unfinished capture')
+ }
+ $script:guardChecks=0;$script:denyAt=0
  [IO.File]::WriteAllText($fake,"@echo off"+[Environment]::NewLine+'echo Desktop Commander Remote is connected'+[Environment]::NewLine+'echo test-raw-stderr 1>&2'+[Environment]::NewLine+'ping.exe -n 30 127.0.0.1 > NUL'+[Environment]::NewLine)
- [void](Call-Host StartManagedCapture @($fake,$logs))
+ [void]$guardCapture.Invoke($runtime,[object[]]@([string]$fake,[string]$logs,$null,$scanGuard.PSObject.BaseObject))
+ Check ($script:guardChecks -eq 2) 'confirmed absence rechecked before recovery and fake spawn'
  Check (Wait-State 'Ready') 'actual Host parser consumes captured pipe and establishes Ready'
  Check (Test-Path -LiteralPath (Join-Path $logs 'CurrentSession\.rdc-accepted-v1')) 'Host persists acceptance only after readiness evidence'
  Check (-not (Test-Path -LiteralPath (Join-Path $logs 'PreviousSession'))) 'new accepted current is not prematurely published'

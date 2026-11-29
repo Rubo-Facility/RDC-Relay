@@ -318,6 +318,9 @@ function Get-Rc1OwnerConnectionText([string]$state,[string]$detail,[bool]$observ
      'Remote startup failed; inspect Host status and retry manually' {
       (Get-RdcOwnerUiText 'owner.connection.detail.fault.autoStart' 'Запустите Remote вручную');break
      }
+     'Account switch refused; external Remote status unverified; owned Remote remains stopped' {
+      (Get-RdcOwnerUiText 'owner.connection.detail.fault.switchUnknown' 'Наличие другого Remote не проверено; свой Remote остановлен');break
+     }
      'Account switch refused; owned Remote remains stopped' {
       (Get-RdcOwnerUiText 'owner.connection.detail.fault.switchRefused' 'Смена аккаунта отклонена; Remote остановлен');break
      }
@@ -340,6 +343,9 @@ function Get-Rc1OwnerConnectionText([string]$state,[string]$detail,[bool]$observ
      'Host-owned Remote process exited' {(Get-RdcOwnerUiText 'owner.connection.detail.disconnected.processExited' 'Remote завершил работу');break}
      'Previous Remote exited; RC1 Host preparing a new managed session' {
       (Get-RdcOwnerUiText 'owner.connection.detail.disconnected.newSession' 'Подготовка к запуску');break
+     }
+     'External Remote presence unverified' {
+      (Get-RdcOwnerUiText 'owner.error.externalRemoteUnknown' 'Не удалось проверить наличие другого Remote');break
      }
      'Waiting for the previous Remote and shell to exit; no duplicate launched' {
       (Get-RdcOwnerUiText 'owner.connection.detail.disconnected.waitingOld' 'Ожидание завершения сессии');break
@@ -910,6 +916,10 @@ function Start-RdcOwnerGui {
      $presentation=Get-Rc1OwnerConnectionText 'Fault' $detail $false
      $script:ownerLastSafePresentation=@{State='Fault';Detail=$detail;Observed=$false;Color=[Drawing.Color]::LightCoral}
      Set-State $presentation.Name $presentation.Detail ([Drawing.Color]::LightCoral)
+    }elseif($script:ownerRequestedAction -and $_.Exception.Message -ceq 'RC1_BAD_OR_DENIED_REPLY_MANAGED_EXTERNAL_REMOTE_UNKNOWN'){
+     Set-State (Get-RdcOwnerUiText 'owner.error.actionName' 'Операция отклонена') (Get-RdcOwnerUiText 'owner.error.externalRemoteUnknown' 'Не удалось проверить наличие другого Remote') ([Drawing.Color]::LightCoral)
+    }elseif($script:ownerRequestedAction -and $_.Exception.Message -ceq 'RC1_BAD_OR_DENIED_REPLY_MANAGED_EXTERNAL_REMOTE_PRESENT'){
+     Set-State (Get-RdcOwnerUiText 'owner.error.actionName' 'Операция отклонена') (Get-RdcOwnerUiText 'owner.error.externalRemotePresent' 'Другой Remote или его оболочка ещё работает') ([Drawing.Color]::LightCoral)
     }elseif($script:ownerRequestedAction){
      # Only allowlisted action names are displayed; never echo raw IPC verb/error text.
      $actionLabel=switch -CaseSensitive ([string]$script:ownerRequestedAction){

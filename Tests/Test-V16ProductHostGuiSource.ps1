@@ -35,7 +35,8 @@ try{
  Check (-not $hostScript.Contains('[void]$owner.TryAutoStartManagedRemote()') -and
         $runtime.Contains('public bool TryAutoStartManagedRemote()') -and
         $runtime.Contains('!guiAuthenticated||guiState!="CONNECTED"') -and
-        $runtime.Contains('AnotherDesktopCommanderRemote()') -and
+        $runtime.Contains('RequireManagedLaunchExternalAbsence();') -and
+        $runtime.Contains('RequireRemoteAbsence(ScanExternalRemote());') -and
         $runtime.Contains('AnotherLegacyShell()')) 'full Host autostart waits for authenticated GUI, then excludes legacy GUI and external Remote'
  Check ($observer.Contains('MissingSinceTicks') -and
         $observer.Contains('FromSeconds(5)') -and
