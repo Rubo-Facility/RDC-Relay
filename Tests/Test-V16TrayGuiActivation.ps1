@@ -1,4 +1,4 @@
-# RC1 G122: isolated Owner GUI activation contract; never launches Host or Remote.
+﻿# RC1 G122: isolated Owner GUI activation contract; never launches Host or Remote.
 # Windows PowerShell 5.1 STA; creates ONLY a hidden test Form with a synthetic title.
 $ErrorActionPreference='Stop'
 Add-Type -AssemblyName System.Windows.Forms,System.Drawing
@@ -60,26 +60,57 @@ if($end -lt $start){throw 'G122_ACTIVATION_HELPER_END_MISSING'}
 $code="using System;"+[Environment]::NewLine+$src.Substring($start,$end-$start)
 Add-Type -TypeDefinition $code -ReferencedAssemblies System.Windows.Forms,System.Drawing
 Check ([RdcOwnerActivate]::OpenOwned([IntPtr]::Zero,$PID) -ceq 'NO_WINDOW') 'null HWND returns no-window status without side effects'
-$fake=New-Object Windows.Forms.Form
+$native=[IO.File]::ReadAllText((Join-Path $root 'Source\remote-window.ps1'),[Text.Encoding]::UTF8)
+$nativeStart=$native.IndexOf('public static class RdcNativeWindow {')
+$nativeEnd=$native.IndexOf('public class RdcMenuColorTable',$nativeStart)
+if($nativeStart -lt 0 -or $nativeEnd -le $nativeStart){throw 'NATIVE_MARKER_HELPER_MISSING'}
+Add-Type -TypeDefinition ('using System;using System.Runtime.InteropServices;using System.Windows.Forms;'+$native.Substring($nativeStart,$nativeEnd-$nativeStart)+'public class RdcActivationFixtureForm : Form { public void RecreateForTest(){RecreateHandle();} }') -ReferencedAssemblies System.Windows.Forms,System.Drawing
+$guiCode=[IO.File]::ReadAllText((Join-Path $root 'Source\rc1-owner-gui.ps1'),[Text.Encoding]::UTF8)
+$hello=$guiCode.IndexOf("throw 'RC1_OWNER_SNAPSHOT_MISMATCH'")
+$mark=$guiCode.IndexOf('[RdcNativeWindow]::RegisterOwnerMainWindow($form)')
+Check ($hello -ge 0 -and $mark -gt $hello -and [regex]::Matches($guiCode,'RegisterOwnerMainWindow').Count -eq 1 -and [regex]::Matches($guiCode,'\$form.Text=Get-RdcOwnerMainCaption').Count -eq 2) 'marker is only on authenticated main form and initial/locale caption use common helper'
+Check ($src.Contains('IntPtr target=RdcOwnerActivate.FindOwnedWindow(childPid);') -and -not $src.Contains('IntPtr target=gui.MainWindowHandle;')) 'visible HWND cannot bypass exact main form selector'
+Add-Type -Path (Join-Path $root 'Source\RdcUiLanguage.cs') -ReferencedAssemblies System.dll,System.Core.dll,System.Web.Extensions.dll
+. (Join-Path $root 'Source\rc1-owner-gui.ps1')
+foreach($locale in @('ru-RU','en-US')){
+ $script:ownerUiTexts=[RdcUiLanguage]::LoadResources((Join-Path $root 'Source'),$locale)
+ $script:ownerObservedMode=$false;$script:ownerManagedMode=$true
+ Check ((Get-RdcOwnerMainCaption) -ceq 'RDC Relay') ($locale+' managed main caption')
+ $script:ownerObservedMode=$true;$script:ownerManagedMode=$false
+ Check ((Get-RdcOwnerMainCaption) -ceq 'RDC Relay') ($locale+' observed main caption')
+ $script:ownerObservedMode=$false
+ $expected=if($locale -eq 'ru-RU'){'RDC Relay — режим проверки'}else{'RDC Relay — Test mode'}
+ Check ((Get-RdcOwnerMainCaption) -ceq $expected) ($locale+' fake title retains visible test mode')
+}
+$script:ownerUiTexts=$null
+Check ((Get-RdcOwnerMainCaption) -ceq 'RDC Relay — режим проверки') 'missing locale fallback still marks fake mode'
+$fake=New-Object RdcActivationFixtureForm
 $other=New-Object Windows.Forms.Form
 try{
- $fake.Text='RDC Relay 1.6.0 RC1 — Fake only test'
- $other.Text='Unrelated helper window'
- $fake.ShowInTaskbar=$false
- $other.ShowInTaskbar=$false
+ $fake.Text='RDC Relay'
+ $other.Text='RDC Relay'
  $fakeHandle=$fake.Handle
  $otherHandle=$other.Handle
  Check ($fakeHandle -ne [IntPtr]::Zero -and $otherHandle -ne [IntPtr]::Zero) 'hidden isolated WinForms test handles created'
- $found=[RdcOwnerActivate]::FindOwnedWindow($PID)
- Check ($found -eq $fakeHandle) 'hidden RDC Relay window is found by verified owning PID and title prefix'
+ Check ([RdcOwnerActivate]::FindOwnedWindow($PID) -eq [IntPtr]::Zero) 'unmarked pre-HELLO and same-caption dialog rejected'
+ [RdcNativeWindow]::RegisterOwnerMainWindow($fake)
+ Check ([RdcOwnerActivate]::FindOwnedWindow($PID) -eq $fakeHandle) 'marked hidden main form selected, same-caption helper excluded'
+ Check ([RdcOwnerActivate]::OpenOwned($otherHandle,$PID) -ceq 'NO_WINDOW') 'same-process same-caption modal cannot activate'
  Check ([RdcOwnerActivate]::OpenOwned($fakeHandle,($PID+17777)) -ceq 'NOT_OWNED') 'correct window cannot activate under spoofed GUI PID'
- Check ([RdcOwnerActivate]::FindOwnedWindow(($PID+17777)) -eq [IntPtr]::Zero) 'wrong PID does not allow title-only window adoption'
- $fake.Text='RDC Relay 1.6.0 RC1 — управляемый Host/GUI'
- Check ([RdcOwnerActivate]::FindOwnedWindow($PID) -eq $fakeHandle) 'real managed-mode Owner GUI title is recognized even while its WinForms window is hidden'
- $fake.Text='RDC Relay — справка'
- Check ([RdcOwnerActivate]::FindOwnedWindow($PID) -eq [IntPtr]::Zero) 'same-process About dialog cannot be mistaken for the main GUI'
- $fake.Text='Unrelated helper window renamed'
- Check ([RdcOwnerActivate]::FindOwnedWindow($PID) -eq [IntPtr]::Zero) 'name-mismatched helper windows are never treated as main GUI'
+ Check ([RdcOwnerActivate]::FindOwnedWindow(($PID+17777)) -eq [IntPtr]::Zero) 'wrong PID does not allow title-only adoption'
+ foreach($title in @('RDC Relay — Test mode','RDC Relay — режим проверки','RDC Relay')){
+  $fake.Text=$title
+  Check ([RdcOwnerActivate]::FindOwnedWindow($PID) -eq $fakeHandle) ('exact marked caption accepted: '+$title)
+ }
+ foreach($title in @('RDC Relay — About','RDC Relay extra','rdc relay','Unrelated helper window renamed')){
+  $fake.Text=$title
+  Check ([RdcOwnerActivate]::FindOwnedWindow($PID) -eq [IntPtr]::Zero) ('nonexact caption rejected: '+$title)
+ }
+ $fake.Text='RDC Relay'
+ $fake.RecreateForTest()
+ Check ([RdcOwnerActivate]::FindOwnedWindow($PID) -eq $fake.Handle) 'marker reapplied on WinForms handle recreation'
+ [RdcNativeWindow]::RegisterOwnerMainWindow($other)
+ Check ([RdcOwnerActivate]::FindOwnedWindow($PID) -eq [IntPtr]::Zero) 'ambiguous marked forms fail closed'
 }finally{
  $other.Dispose()
  $fake.Dispose()

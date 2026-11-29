@@ -367,6 +367,10 @@ function Get-Rc1OwnerConnectionText([string]$state,[string]$detail,[bool]$observ
 function Get-RdcOwnerUiText([string]$key,[string]$fallback){
  return [RdcUiLanguage]::Text($script:ownerUiTexts,$key,$fallback)
 }
+function Get-RdcOwnerMainCaption {
+ if($script:ownerObservedMode -or $script:ownerManagedMode){return 'RDC Relay'}
+ Get-RdcOwnerUiText 'gui.title.testMode' 'RDC Relay — режим проверки'
+}
 function Apply-RdcOwnerLocale([switch]$Force){
  $locale=[RdcUiLanguage]::Current
  if(-not $Force -and $script:ownerUiLocale -ceq $locale){return}
@@ -396,13 +400,7 @@ function Apply-RdcOwnerLocale([switch]$Force){
  # Do not replace a verified email; only the unknown-account placeholder
  # is re-rendered on locale change without a Remote or Host request.
  if(-not $script:accountEmail){Set-AccountDisplay $null}
- if($script:ownerObservedMode){
-  $form.Text=Get-RdcOwnerUiText 'gui.title.observedRemote' 'RDC Relay 1.6.0 RC1 — существующий Remote (только чтение)'
- }elseif($script:ownerManagedMode){
-  $form.Text=Get-RdcOwnerUiText 'gui.title.managedRemote' 'RDC Relay 1.6.0 RC1 — управляемый Host/GUI'
- }else{
-  $form.Text=Get-RdcOwnerUiText 'gui.title.testMode' 'RDC Relay 1.6.0 RC1 — Remote не подключён (режим проверки)'
- }
+ $form.Text=Get-RdcOwnerMainCaption
  $finish.AccessibleDescription=if($script:ownerManagedMode){
   Get-RdcOwnerUiText 'gui.tooltip.ownedRemoteOnly' 'Запуск или остановка только Remote, принадлежащего текущему Host.'
  }else{
@@ -499,11 +497,9 @@ function Start-RdcOwnerGui {
  }
  # Only the authenticated current Host run may supply a raw Remote log.
  $script:ownerRawLogRunRoot=$run
- $form.Text=if($script:ownerObservedMode){
-  'RDC Relay 1.6.0 RC1 — существующий Remote (только чтение)'
- }elseif($script:ownerManagedMode){
-  'RDC Relay 1.6.0 RC1 — управляемый Host/GUI'
- }else{'RDC Relay 1.6.0 RC1 — Remote не подключён (режим проверки)'}
+ $form.Text=Get-RdcOwnerMainCaption
+ # Mark only the authenticated main form, never modal or pre-HELLO windows.
+ [RdcNativeWindow]::RegisterOwnerMainWindow($form)
  # Keep the real original Account/Help controls functional for SAFE routes.
  # Only Remote/account-mutating actions remain disabled for Adopted/Unknown.
  $finish.Enabled=$script:ownerManagedMode
