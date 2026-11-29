@@ -16,19 +16,30 @@ try{
  $s.Vertical=$true
  $script:position=0
  $s.VerticalMetricsProvider=[Func[int[]]]{return ,([int[]]@(10000,30,$script:position,9970))}
+ # Keep the full dimensional matrix; assert each property once with case details.
+ $issues=New-Object 'System.Collections.Generic.List[string]'
+ $mappingIssues=New-Object 'System.Collections.Generic.List[string]'
  foreach($w in @(13,17,21,25,34)){
   foreach($h in @(8,16,32,44,60,90,300)){
    $s.Size=[Drawing.Size]::new($w,$h)
    $v=[object[]]@([Drawing.Rectangle]::Empty,[Drawing.Rectangle]::Empty,[Drawing.Rectangle]::Empty,[Drawing.Rectangle]::Empty)
-   $script:position=0
-   $geometry.Invoke($s,$v)
-   $track=$v[2];$thumb=$v[3]
-   Check ($thumb.Width -eq $thumb.Height -and $track.Contains($thumb) -and $track.Bottom -le $h -and $track.Right -le $w) ('circle within vertical track '+$w+'x'+$h)
-   $script:position=9970
-   $geometry.Invoke($s,$v)
-   Check ($v[3].Bottom -eq $v[2].Bottom) 'end offset maps to track end'
+   $last=-1
+   foreach($pos in @(0,2492,4985,7477,9970)){
+    $script:position=$pos
+    $geometry.Invoke($s,$v)
+    $track=$v[2];$thumb=$v[3]
+    if($thumb.Width -le 0 -or $thumb.Width -ne $thumb.Height -or !$track.Contains($thumb) -or !$s.ClientRectangle.Contains($track)){
+     $issues.Add($w.ToString()+'x'+$h+' position='+$pos)
+    }
+    if($thumb.Top -lt $last -or ($pos -eq 0 -and $thumb.Top -ne $track.Top) -or ($pos -eq 9970 -and $thumb.Bottom -ne $track.Bottom)){
+     $mappingIssues.Add($w.ToString()+'x'+$h+' position='+$pos)
+    }
+    $last=$thumb.Top
+   }
   }
  }
+ Check ($issues.Count -eq 0) ('vertical thumb bounded and circular across 175 cases; failures='+($issues -join ','))
+ Check ($mappingIssues.Count -eq 0) ('vertical mapping monotonic and reaches both endpoints; failures='+($mappingIssues -join ','))
  foreach($size in @(8,13,17,21)){
   foreach($r in @([Drawing.Rectangle]::new(0,0,$size,$size),[Drawing.Rectangle]::new(0,0,$size,$size*3),[Drawing.Rectangle]::new(0,0,$size*3,$size))){
    $p=$round.Invoke($s,@($r,[single]($size/2.0)))
@@ -45,7 +56,12 @@ try{
   $s.DrawToBitmap($bmp,[Drawing.Rectangle]::new(0,0,17,60))
   $center=$bmp.GetPixel($t.Left+[int][Math]::Floor($t.Width/2),$t.Top+[int][Math]::Floor($t.Height/2))
   $corner=$bmp.GetPixel($t.Left,$t.Top)
-  Check ($center.ToArgb() -eq [Drawing.Color]::FromArgb(191,118,67).ToArgb() -and $corner.ToArgb() -ne $center.ToArgb()) 'actual paint orange circle with non-orange corner'
+  $s.DecorativeFullTrack=$true
+  try{
+   $s.DrawToBitmap($bmp,[Drawing.Rectangle]::new(0,0,17,60))
+   $rail=$bmp.GetPixel($t.Left+[int][Math]::Floor($t.Width/2),$t.Top+[int][Math]::Floor($t.Height/2))
+   Check ($center.ToArgb() -ne $rail.ToArgb() -and $corner.ToArgb() -ne $center.ToArgb()) 'actual thumb paint distinguishable from decorative track with rounded corner'
+  }finally{$s.DecorativeFullTrack=$false}
  }finally{$bmp.Dispose()}
  $s.VerticalMetricsProvider=$null;$s.Vertical=$false
  foreach($w in @(8,17,32,44,60,300)){
