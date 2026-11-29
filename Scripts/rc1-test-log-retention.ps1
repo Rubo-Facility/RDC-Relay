@@ -30,9 +30,12 @@ function Invoke-RdcTestLogRetention {
     if($si.PSIsContainer -or ($si.Attributes -band [IO.FileAttributes]::ReparsePoint) -or $si.Length -gt 1MB -or $si.LastWriteTimeUtc -gt $Now){throw 'UNKNOWN_REPORT'}
     $report=Get-Content -LiteralPath $sp -Raw -Encoding UTF8|ConvertFrom-Json
     if($report.RunId -cne $dir.Name -or $report.Schema -notin @(1,2,3) -or $report.Overall -cnotin @('PASS','FAIL','NOT CHECKED') -or $report.Dirty -isnot [bool]){throw 'UNKNOWN_REPORT'}
-    # Every Release and clean Full could be build evidence, including failed builds.
+    # Every Release and legacy clean Full could be build evidence, including failed builds.
+    # New Full reports explicitly identify build evidence. Unknown flag values fail closed.
     # Unresolved runs are never pruned, even if the original PID disappeared.
-    $protect=($report.Profile -ceq 'Release' -or ($report.Profile -ceq 'Full' -and !$report.Dirty) -or
+    $flag=$report.PSObject.Properties['RetentionProtected']
+    if($flag -and $flag.Value -isnot [bool]){throw 'UNKNOWN_PROTECTION_FLAG'}
+    $protect=($report.Profile -ceq 'Release' -or ($flag -and $flag.Value) -or (!$flag -and $report.Profile -ceq 'Full' -and !$report.Dirty) -or
      @($report.Suites|Where-Object {$_.Reason -match 'PID_|UNRESOLVED|RUNNER_EXCEPTION|DRAIN_TIMEOUT|TIMEOUT|OUTPUT_LIMIT'}).Count -gt 0)
     $names=New-Object 'Collections.Generic.HashSet[string]' ([StringComparer]::Ordinal)
     foreach($suite in @($report.Suites)){
