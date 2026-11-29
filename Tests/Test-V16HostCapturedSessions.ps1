@@ -76,11 +76,32 @@ try{
  [void](Call-Host StopManagedRemote @())
  Check ((Read-Previous).Contains('second-session') -and -not (Read-Previous).Contains('test-raw-stderr')) 'next valid completion replaces previous only once'
  Check ([IO.File]::ReadAllText($failed) -ceq $failedText) 'successful session leaves failed report intact'
+ [void](Call-Host RefreshManagedRemote @())
+ Check ($state.Snapshot()['status'] -ceq 'Host-owned Remote stopped') 'poll after intentional Stop preserves explicit stopped reason'
+ # Do not poll until this exact inert captured process has already exited.
+ # The final capture drain must see terminal authorization, not promote
+ # the dead process from a misleading positive marker.
+ [IO.File]::WriteAllText($fake,"@echo off"+[Environment]::NewLine+'echo Device startup failed: Authorization timeout - user did not authorize within the time limit'+[Environment]::NewLine+'echo Desktop Commander Remote is connected'+[Environment]::NewLine+'exit /b 9'+[Environment]::NewLine)
+ [void](Call-Host StartManagedCapture @($fake,$logs))
+ $job=Get-Field 'managedProcess';$timer=[Diagnostics.Stopwatch]::StartNew()
+ while($job.Running -and $timer.ElapsedMilliseconds -lt 5000){Start-Sleep -Milliseconds 25}
+ Check (!$job.Running -and !$job.StopRequested) 'synthetic terminal authorization attempt exits before any refresh'
+ $timer.Restart()
+ do{
+  [void](Call-Host RefreshManagedRemote @())
+  if($null -eq (Get-Field 'managedLogSessions')){break}
+  Start-Sleep -Milliseconds 25
+ }while($timer.ElapsedMilliseconds -lt 4000)
+ $auth=$state.Snapshot()
+ Check ($null -eq (Get-Field 'managedLogSessions') -and $auth.state -ceq 'Fault' -and $auth.status -ceq 'Remote authorization timed out' -and $auth.processAlive -ceq 'observed_exited' -and $auth.transportReady -ceq 'not_connected') 'terminal authorization observed in final capture drain without reviving exited Remote'
+ [void](Call-Host RefreshManagedRemote @())
+ Check ($state.Snapshot()['status'] -ceq 'Remote authorization timed out' -and (Get-Field 'managedAuthFailure') -ceq 'Remote authorization timed out' -and !$runtime.TryAutoStartManagedRemote()) 'authorization failure survives later polls and forbids autostart'
  # Deliver real native messages only to our isolated hidden test HWND.
  # No OS shutdown, broadcast, logoff, reboot or real Host process is used.
  [IO.File]::WriteAllText($fake,"@echo off"+[Environment]::NewLine+'echo Desktop Commander Remote is connected'+[Environment]::NewLine+'echo windows-end-session'+[Environment]::NewLine+'ping.exe -n 30 127.0.0.1 > NUL'+[Environment]::NewLine)
  [void](Call-Host StartManagedCapture @($fake,$logs))
  Check (Wait-State 'Ready') 'new session ready for Windows notification test'
+ Check ([string]::IsNullOrEmpty((Get-Field 'managedAuthFailure'))) 'new explicit owned launch resets prior terminal auth hold'
  $before=Read-Previous
  $action=[Delegate]::CreateDelegate([Action],$runtime,$runtime.GetType().GetMethod('ConfirmWindowsEndSession',$flags))
  $window=New-Object RdcOwnerEndSessionWindow -ArgumentList $action

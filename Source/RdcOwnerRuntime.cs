@@ -2167,6 +2167,14 @@ void RefreshTrayMenu(){
   int remaining=(int)Math.Max(0,timeoutMs-wait.ElapsedMilliseconds);
   if(managedLogPump!=null&&!managedLogPump.WaitForCompletion(remaining))
    throw new IOException("RC1_LOG_DRAIN_PENDING");
+  // A short-lived process can exit before the normal GUI/Host poll sees
+  // its terminal authorization message. Only classify terminal auth in
+  // this final drain; an exited process must NEVER acquire Ready.
+  if(!managedProcess.StopRequested&&!managedLaunchRollback&&
+     managedLogPump!=null&&!managedParserFault&&!managedLogPump.ParserFault&&
+     !managedLogPump.ReadFault&&managedLogPump.CleanEof){
+   DrainCompletedAuthEvidence();
+  }
   if(!managedCaptureSummaryReported){
    var pump=managedLogPump;
    if(pump==null)Append("remote","capture summary: unavailable");
@@ -2194,6 +2202,7 @@ void RefreshTrayMenu(){
   managedAttemptSummary=RdcOwnerLogSessions.AttemptDiagnostics("completed",managedSessionAccepted,failureInfo);
   managedLogSessions.FinalizeCurrentWithDiagnostics(failureInfo);managedLogSessions.Dispose();
   managedLogSessions=null;managedLogPump=null;managedSessionAccepted=false;
+  managedLogStream.Reset();
  }
  // Only Host-owned Remote can be switched. The old Job must be fully
  // drained before official logout: never revoke a borrowed/adopted session.
@@ -2542,6 +2551,32 @@ void RefreshTrayMenu(){
  // 0.2.52 emits it before updateCallResult reaches the transport, which may
  // fail or be swallowed internally. Only explicit successful startup
  // markers classified by SafeRemoteMarker may establish Ready.
+ static bool IsTerminalManagedAuth(string marker){
+  return marker=="Remote session expired"||marker=="Remote authorization timed out";
+ }
+ void RememberManagedAuthFailure(string marker){
+  if(!IsTerminalManagedAuth(marker)||!String.IsNullOrEmpty(managedAuthFailure))return;
+  managedAuthFailure=marker;autoStartPending=false;
+  managedReadyEvidenceUtc=DateTime.MinValue;managedQuotaIdleAccount="";
+  ClearManagedDeliveryRecovery();
+ }
+ void DrainCompletedAuthEvidence(){
+  // Existing bounded parser queue (max 4 MiB); no file reopen/network.
+  // At most 1 MiB or 30 ms per poll. Defer finalization until drained.
+  var pump=managedLogPump;
+  byte[] buffer=new byte[32768];var budget=Stopwatch.StartNew();
+  for(int i=0;i<32&&budget.ElapsedMilliseconds<30;i++){
+   int n=pump.ReadPending(buffer);if(n==0)break;
+   foreach(string raw in managedLogStream.Feed(buffer,0,n)){
+    string next,marker=SafeRemoteMarker(ManagedConsoleLine(raw),out next);
+    if(IsTerminalManagedAuth(marker)&&String.IsNullOrEmpty(managedAuthFailure)){
+     RememberManagedAuthFailure(marker);
+     remoteSupervisor.AddSyntheticLogLine(marker);
+    }
+   }
+  }
+  if(pump.PendingBytes>0)throw new IOException("RC1_LOG_DRAIN_PENDING");
+ }
  static bool ManagedReadyEvidenceExpired(DateTime nowUtc,DateTime proofUtc){
   return proofUtc==DateTime.MinValue || proofUtc>nowUtc ||
     nowUtc-proofUtc>ReadyEvidenceLease;
@@ -2623,14 +2658,16 @@ void RefreshTrayMenu(){
   if(!managedProcess.Running){
    managedReadyEvidenceUtc=DateTime.MinValue;
    ClearManagedDeliveryRecovery();managedQuotaIdleAccount="";managedStatusWriteDebugFingerprint="";
-   managedLogStream.Reset();
    if(managedLogSessions!=null){
     try{FinishManagedLog(0);}
     catch(Exception error){if(!managedLogFinishFaultReported){managedLogFinishFaultReported=true;Append("remote","managed log finalization pending: "+error.GetType().Name);}}
    }
+   if(managedLogSessions==null)managedLogStream.Reset();
    string finalState=String.IsNullOrEmpty(managedAuthFailure)?"Disconnected":"Fault";
-   string finalDetail=String.IsNullOrEmpty(managedAuthFailure)?"Host-owned Remote process exited":managedAuthFailure;
-   if(managedState!=finalState||managedDetail!=finalDetail||managedBornUtcTicks!=0){
+   string finalDetail=String.IsNullOrEmpty(managedAuthFailure)?
+    (managedProcess.StopRequested?"Host-owned Remote stopped":"Host-owned Remote process exited"):managedAuthFailure;
+   if(managedState!=finalState||managedDetail!=finalDetail||
+      (string)remoteSupervisor.Snapshot()["processAlive"]=="observed_alive"){
     if(!managedExitReported)Append("remote","completion: cmd_exit=unknown (finalization pending or unavailable)");
     managedAccount="";managedDeviceName="";managedDeviceId="";managedBornUtcTicks=0;
     managedBannerArt.Clear();managedBannerScanned=0;
@@ -2747,18 +2784,16 @@ void RefreshTrayMenu(){
      if(marker.StartsWith("Remote tool ",StringComparison.Ordinal))
       marker=toolJournal.Format(cleanLine,marker);
      if(marker=="")continue;
+     // Do not publish a misleading "connected" event after terminal session
+     // loss. Keep the historical tool/error markers, but not false recovery.
+     if(!String.IsNullOrEmpty(managedAuthFailure)&&(next=="Ready"||next=="AuthPending"||next=="Reconnecting"))continue;
      // Only a fresh, targeted delivery may clear a stale transport-only
      // presentation fault. Local completion never proves remote connectivity.
      ObserveManagedDeliveryRecovery(cleanLine,marker);
      remoteSupervisor.AddSyntheticLogLine(marker);
      if(next!=""){
-      bool terminalAuth=marker=="Remote session expired"||marker=="Remote authorization timed out";
-      if(terminalAuth){
-       managedAuthFailure=marker;
-       autoStartPending=false;
-       managedReadyEvidenceUtc=DateTime.MinValue;
-       managedQuotaIdleAccount="";ClearManagedDeliveryRecovery();
-      }
+      bool terminalAuth=IsTerminalManagedAuth(marker);
+      if(terminalAuth){RememberManagedAuthFailure(marker);marker=managedAuthFailure;}
       // Terminal sessionLost is not a transient channel incident. Stale
       // Ready, offline/status-write markers and tool receipts cannot clear it.
       if(!String.IsNullOrEmpty(managedAuthFailure)&&!terminalAuth)continue;
