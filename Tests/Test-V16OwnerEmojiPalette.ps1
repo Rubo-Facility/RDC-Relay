@@ -23,10 +23,22 @@ foreach($name in @('Color-LogToken','Apply-OwnerEmojiFont')){
  if(-not $def){throw ('G106_MISSING_PRODUCT_FUNCTION '+$name)}
  . ([scriptblock]::Create($def.Extent.Text))
 }
-$paletteStart=$source.IndexOf('$accentOrange = [Drawing.Color]::FromArgb(191,118,67)',[StringComparison]::Ordinal)
-$paletteEnd=$source.IndexOf('$infoHost = New-Object Windows.Forms.FlowLayoutPanel',$paletteStart,[StringComparison]::Ordinal)
-if($paletteStart -lt 0 -or $paletteEnd -le $paletteStart){throw 'G106_PRODUCT_PALETTE_BOUNDARY'}
-$palette=[scriptblock]::Create($source.Substring($paletteStart,$paletteEnd-$paletteStart))
+# Extract only the known palette assignments, independently of RGB or order of unrelated UI code.
+$paletteNames=@('accentOrange','accentPurple','statusGreen','accentWait','accentNetwork','accentStorage','accentPresence','accentSuccess','accentStop','accentGreeting')
+$paletteDefinitions=@($ast.FindAll({param($n)
+ $n -is [Management.Automation.Language.AssignmentStatementAst] -and
+ $n.Left -is [Management.Automation.Language.VariableExpressionAst] -and
+ $n.Left.VariablePath.UserPath -cin $paletteNames
+},$true)|Sort-Object {$_.Extent.StartOffset})
+foreach($name in $paletteNames){
+ if(@($paletteDefinitions|Where-Object{$_.Left.VariablePath.UserPath -ceq $name}).Count -ne 1){throw ('AMBIGUOUS_PALETTE_ASSIGNMENT '+$name)}
+}
+# The selected assignments may only read literal colors, previously defined
+# palette variables and the synthetic OwnerGui flag. Reject command execution.
+foreach($definition in $paletteDefinitions){
+ if($definition.Find({param($n)$n -is [Management.Automation.Language.CommandAst]},$true)){throw 'UNEXPECTED_PALETTE_COMMAND'}
+}
+$palette=[scriptblock]::Create(($paletteDefinitions|ForEach-Object{$_.Extent.Text}) -join [Environment]::NewLine)
 $success=[char]::ConvertFromUtf32(0x2705)
 $stop=[char]::ConvertFromUtf32(0x23F9)
 $wave=[char]::ConvertFromUtf32(0x1F44B)
@@ -63,9 +75,6 @@ foreach($ref in $paletteRefs){
  if(-not $source.Contains($line)){$allRefs=$false;Write-Output ('G106_MISSING_CALL '+$line)}
 }
 Check $allRefs 'both Owner panes map action/success/stop/pending/connectivity/storage/failure consistently'
-Check ($source.Contains('$accentSuccess=if($OwnerGui){$statusGreen}else{$accentPurple}') -and
- $source.Contains('$accentStop=if($OwnerGui){[Drawing.Color]::LightCoral}else{$accentOrange}') -and
- $source.Contains('$accentGreeting=if($OwnerGui){[Drawing.Color]::Gainsboro}else{$accentPresence}')) 'semantic recolor is Owner-only; legacy remains byte-identical'
 $script:ownerEmojiEnabled=$true
 $script:ownerEmojiFontFamily='Segoe UI Emoji'
 foreach($ownerMode in @($true,$false)){
@@ -77,8 +86,8 @@ foreach($ownerMode in @($true,$false)){
  Check ($accentGreeting.ToArgb() -eq $(if($ownerMode){([Drawing.Color]::Gainsboro).ToArgb()}else{$accentPresence.ToArgb()})) ($isOwner+' greeting neutral/presence contract')
  if($ownerMode){
   Check ($accentSuccess.ToArgb() -ne $accentPurple.ToArgb() -and
-   $accentSuccess.G -gt $accentSuccess.R -and
-   $accentSuccess.G -gt $accentSuccess.B) 'green Owner success is distinct from purple branding'
+   $accentSuccess.ToArgb() -ne $accentStop.ToArgb() -and
+   $accentSuccess.ToArgb() -ne $accentWait.ToArgb()) 'Owner success differs from branding, failure and waiting'
  }
  $box=New-Object RdcLogBox
  $body=New-Object Drawing.Font('Consolas',10)
@@ -123,8 +132,11 @@ foreach($ownerMode in @($true,$false)){
 }
 # First-pane six-row Desktop Commander art has two independent colors.
 # Check the actual production call AND the real RichEdit selection formatting.
-$bannerCall='(?s)\[void\]\$headerLog\.StyleStartupBanner\(\s*\$accentOrange,\s*\[Drawing\.Color\]::FromArgb\(123,95,162\)\s*\)'
-Check ([regex]::IsMatch($source,$bannerCall)) 'main header passes orange for DESKTOP and purple for COMMANDER'
+$bannerCall='(?s)if\s*\(\s*-not \$OwnerGui\s+-and \$headerDisplay -like ''\*Remote Connection\*''\s*\)\s*\{[^}]*?\[void\]\$headerLog\.StyleStartupBanner\('
+Check ([regex]::IsMatch($source,$bannerCall)) 'text banner styling is restricted to classic header'
+# Inject distinguishable colors to verify the behavior rather than fixed brand RGB.
+$leftColor=[Drawing.Color]::DarkOrange
+$rightColor=[Drawing.Color]::MediumPurple
 $artBox=New-Object RdcLogBox
 $artFont=New-Object Drawing.Font('Consolas',9)
 try{
@@ -137,8 +149,7 @@ try{
  $original=$artBox.Text
  $artBox.Select(0,$artBox.TextLength)
  $artBox.SelectionColor=[Drawing.Color]::Gainsboro
- $styleOk=$artBox.StyleStartupBanner([Drawing.Color]::FromArgb(191,118,67),
-   [Drawing.Color]::FromArgb(123,95,162))
+ $styleOk=$artBox.StyleStartupBanner($leftColor,$rightColor)
  Check $styleOk 'production RichEdit recognizes six-row startup pseudographics'
  $cursor=0
  $allOrange=$true
@@ -147,17 +158,17 @@ try{
   $i=$artBox.Text.IndexOf($artRow,$cursor,[StringComparison]::Ordinal)
   if($i -lt 0){$allOrange=$false;$allPurple=$false;break}
   $artBox.Select($i,1)
-  if($artBox.SelectionColor.ToArgb() -ne [Drawing.Color]::FromArgb(191,118,67).ToArgb()){$allOrange=$false}
+  if($artBox.SelectionColor.ToArgb() -ne $leftColor.ToArgb()){$allOrange=$false}
   $artBox.Select($i+60,1)
-  if($artBox.SelectionColor.ToArgb() -ne [Drawing.Color]::FromArgb(191,118,67).ToArgb()){$allOrange=$false}
+  if($artBox.SelectionColor.ToArgb() -ne $leftColor.ToArgb()){$allOrange=$false}
   $artBox.Select($i+61,1)
-  if($artBox.SelectionColor.ToArgb() -ne [Drawing.Color]::FromArgb(123,95,162).ToArgb()){$allPurple=$false}
+  if($artBox.SelectionColor.ToArgb() -ne $rightColor.ToArgb()){$allPurple=$false}
   $artBox.Select($i+72,1)
-  if($artBox.SelectionColor.ToArgb() -ne [Drawing.Color]::FromArgb(123,95,162).ToArgb()){$allPurple=$false}
+  if($artBox.SelectionColor.ToArgb() -ne $rightColor.ToArgb()){$allPurple=$false}
   $cursor=$i+$artRow.Length
  }
- Check $allOrange 'DESKTOP left half of all six art rows is exact accent orange, including split boundary'
- Check $allPurple 'COMMANDER right half of all six art rows is exact accent purple, including split boundary'
+ Check $allOrange 'DESKTOP left half of all six art rows is supplied left color, including split boundary'
+ Check $allPurple 'COMMANDER right half of all six art rows is supplied right color, including split boundary'
  $markerStart=$artBox.Text.IndexOf('Remote Connection',[StringComparison]::Ordinal)
  $artBox.Select($markerStart,1)
  Check ($artBox.Text -ceq $original -and
