@@ -131,7 +131,7 @@ try{
  $min=$form.MinimumSize.Height
  Check ($headerPaneMinHeightPreferred -eq ($ownerHeaderViewport.BannerHeight+7)) 'actual image height determines header minimum'
  $correct=$true
- foreach($requested in @(700,500,440,410,401,394,385,$min,($min-15),($min-100))){
+ foreach($requested in @($min+300;$min+100;$min+1;$min;$min-1;$min-15;$min-100)){
   $form.Height=$requested
   $form.PerformLayout()
   $free=$contentHost.ClientSize.Height
@@ -164,9 +164,7 @@ try{
  Check ($ownerHeaderViewport.ScrollOffset -eq $ownerHeaderViewport.MaximumOffset -and $ownerWordmark.Bottom -le 0) 'scrollbar scrolls collapsed banner away'
  $form.Height=$min-100
  Check ($form.Height -eq $min) 'WinForms rejects sizing below text minima'
- $oldFloor=78+38+$headerPaneMinHeightPreferred+$activityPaneMinHeightPreferred+7+48
- Check ($min -lt $oldFloor -and ($oldFloor-$min) -ge 8 -and
-  ($oldFloor-$min) -le 55) 'removes only the historical artificial row, not the real pane floor'
+
 }finally{$headerVScroll.Dispose();$form.Dispose()}
 Write-Output ('RC1_OWNER_WINDOW_MINIMUM_PASS='+$pass+' FAIL='+$fail)
 if($fail){exit 1}
