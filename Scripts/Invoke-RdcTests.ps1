@@ -5,7 +5,7 @@ param([ValidateSet('Fast','Full','Release')][string]$Profile='Fast',
       [ValidateRange(1,90)][int]$MaxSuiteSeconds=90,
       [string]$Package='', [string]$Portable='', [string]$ExpectedVersion='',
       [string]$ExpectedSetupSha256='', [string]$ExpectedPortableSha256='',
-      [string]$ExpectedSourceHead='')
+      [string]$ExpectedSourceHead='', [switch]$PreserveEvidence)
 $ErrorActionPreference='Stop'
 $root=Split-Path -Parent $PSScriptRoot
 $tests=Join-Path $root 'Tests'
@@ -295,7 +295,7 @@ if($Profile -eq 'Release'){
     )
 }
 $summary=[pscustomobject]@{
-    Schema=3;RunId=$runId;Profile=$Profile;Head=$head;Dirty=$dirty;Retention=$retention
+    Schema=3;RunId=$runId;Profile=$Profile;Head=$head;Dirty=$dirty;Retention=$retention;RetentionProtected=([bool]$PreserveEvidence -or $Profile -eq 'Release')
     Scope=$(if($Profile -eq 'Release'){'SOURCE_AND_EXACT_PUBLIC_ARTIFACTS'}else{'SOURCE_AND_ISOLATED_FIXTURES'});PlannedSuites=$plan.Count
     AutomaticOverall=$automaticOverall;ArtifactIdentity=$artifactIdentity
     DeferredReleaseGates=@($deferred|ForEach-Object{[pscustomobject]@{Gate=$_;Status='NOT CHECKED'}})
