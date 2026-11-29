@@ -4,6 +4,24 @@
 
 A concise history of RDC Relay releases, newest first.
 
+## 1.6.1 — кандидат / release candidate
+
+### Русский
+
+- **Диагностика:** компактный отчёт о состоянии RDC Relay и Remote в окне «О программе» с возможностью копирования.
+- **Авторизация:** отдельные сообщения об истечении сессии и времени ожидания подтверждения; официальный поток подтверждения устройства сохранён.
+- **Восстановление:** ограниченные автоматические повторные запуски после подтверждённого неожиданного завершения собственного Remote; действующий процесс и ожидающая авторизация не прерываются.
+- **Безопасность:** запуск, переключение аккаунта и другие операции, требующие отсутствия стороннего Remote, отклоняются, если его наличие невозможно проверить.
+- **Совместимость:** поддерживается Full Host/GUI; автоматическая миграция с 1.5.x не поддерживается. Перед установкой завершите старый Remote и RDC Relay.
+
+### English
+
+- **Diagnostics:** compact RDC Relay and Remote status report in About with a copy action.
+- **Authorization:** distinct session expiration and confirmation timeout feedback; the official device approval flow is preserved.
+- **Recovery:** bounded automatic restart attempts following a verified unexpected exit of an owned Remote; running processes and pending authorization are not interrupted.
+- **Safety:** launches, account switching and other operations requiring external Remote absence are refused if its presence cannot be verified.
+- **Compatibility:** Full Host/GUI only; automatic migration from 1.5.x is unsupported. Exit the previous Remote and RDC Relay before installation.
+
 ## 1.6.0 — 2026-11-28 (замена сборки / replacement build)
 
 ### Русский

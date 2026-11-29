@@ -1,11 +1,26 @@
-﻿param([Parameter(Mandatory=$true)][string]$PublicStage)
+﻿param(
+ [Parameter(Mandatory=$true)][string]$PublicStage,
+ [ValidateSet('1.6.0','1.6.1')][string]$ExpectedVersion='1.6.0',
+ [string]$ExpectedSetupSha256='', [string]$ExpectedPortableSha256='', [string]$ExpectedSourceHead=''
+)
 $ErrorActionPreference='Stop'
 $repo=Split-Path -Parent $PSScriptRoot
 $package=Join-Path $PublicStage 'package'
-$setup=Join-Path $package 'RDC.Relay.Setup.v1.6.0.exe'
-$portable=Join-Path $PublicStage 'RDC.Relay.v1.6.0.Portable.zip'
+$setup=Join-Path $package ('RDC.Relay.Setup.v'+$ExpectedVersion+'.exe')
+$portable=Join-Path $PublicStage ('RDC.Relay.v'+$ExpectedVersion+'.Portable.zip')
+if($ExpectedVersion -ceq '1.6.1'){
+ if($ExpectedSourceHead -cnotmatch '^[a-f0-9]{40}$' -or $ExpectedSetupSha256 -cnotmatch '^[A-F0-9]{64}$' -or $ExpectedPortableSha256 -cnotmatch '^[A-F0-9]{64}$'){throw 'PUBLIC_STAGE_EXPECTED_IDENTITY'}
+ . (Join-Path $repo 'Tests/Read-RdcPublicArtifactIntegrity.ps1')
+ [void](Read-RdcPublicArtifactIntegrity -Package $package -Portable $portable -ExpectedVersion $ExpectedVersion -ExpectedSetupSha256 $ExpectedSetupSha256 -ExpectedPortableSha256 $ExpectedPortableSha256)
+ $evidence=[IO.File]::ReadAllText((Join-Path $PublicStage 'build-test-evidence.json'))|ConvertFrom-Json
+ if($evidence.SourceHead -cne $ExpectedSourceHead -or $evidence.Version -cne $ExpectedVersion -or !$evidence.PublicPreflight -or $evidence.AutomaticOverall -cne 'PASS' -or $evidence.ReleaseQualified -ne $false -or $evidence.SetupSha256 -cne $ExpectedSetupSha256 -or $evidence.PortableSha256 -cne $ExpectedPortableSha256){throw 'PUBLIC_STAGE_BUILD_EVIDENCE'}
+ & git -C $repo merge-base --is-ancestor $ExpectedSourceHead HEAD
+ if($LASTEXITCODE -ne 0){throw 'PUBLIC_STAGE_SOURCE_HEAD'}
+ $productDiff=@(& git -C $repo diff --name-only $ExpectedSourceHead HEAD -- Source Installer FullHost Assets Scripts/build-rc1-full.ps1 Scripts/build-v16-release.ps1)
+ if($LASTEXITCODE -ne 0 -or $productDiff.Count -or @(git -C $repo status --porcelain).Count){throw 'PUBLIC_STAGE_SOURCE_CHANGED'}
+}
 $m=[IO.File]::ReadAllText((Join-Path $package 'owner-source-manifest.json'))|ConvertFrom-Json
-if($m.kind -cne 'FULL_HOST_GUI_V16_PUBLIC' -or $m.candidate -cne '1.6.0' -or !$m.publishable -or $m.files.Count -ne 28 -or @($m.files|Where-Object name -ceq 'Source/update.ps1').Count){throw 'PUBLIC_PACKAGE_IDENTITY'}
+if($m.kind -cne 'FULL_HOST_GUI_V16_PUBLIC' -or $m.candidate -cne $ExpectedVersion -or !$m.publishable -or $m.files.Count -ne 28 -or @($m.files|Where-Object name -ceq 'Source/update.ps1').Count){throw 'PUBLIC_PACKAGE_IDENTITY'}
 # Clean public tree: no archive or bridge from any legacy tag. Keep the
 # full-host feed at the already shipped path for 1.6.0 client compatibility.
 $stage=Join-Path $repo ('dist\RDC-PublicSource-QA-'+[Guid]::NewGuid().ToString('N'))
@@ -14,7 +29,7 @@ Add-Type -AssemblyName System.IO.Compression.FileSystem
 $tree=Join-Path $stage 'tree'
 [void][IO.Directory]::CreateDirectory((Join-Path $tree 'Source'))
 [void][IO.Directory]::CreateDirectory((Join-Path $tree 'Scripts'))
-$feed=[ordered]@{schema=1;architecture='full-host-gui';ready=$false;version='1.6.0';tag='v1.6.0';asset='RDC.Relay.Setup.v1.6.0.exe';sha256=(Get-FileHash -LiteralPath $setup).Hash;bytes=(Get-Item -LiteralPath $setup).Length}
+$feed=[ordered]@{schema=1;architecture='full-host-gui';ready=$false;version=$ExpectedVersion;tag=('v'+$ExpectedVersion);asset=('RDC.Relay.Setup.v'+$ExpectedVersion+'.exe');sha256=(Get-FileHash -LiteralPath $setup).Hash;bytes=(Get-Item -LiteralPath $setup).Length}
 [IO.File]::WriteAllText((Join-Path $tree 'Source\full-host-update-manifest.json'),($feed|ConvertTo-Json),(New-Object Text.UTF8Encoding($false)))
 # Exact transformed source used to build the candidate, not development
 # documents or unrelated tests. Do not check generated binaries into Git.
@@ -74,10 +89,11 @@ The full Host feed must remain inactive until the corresponding exact
 public release asset is verified. Do not treat a source snapshot with
 an inactive feed as an available automatic update.
 '@
-$warning=[IO.File]::ReadAllText((Join-Path $repo 'docs/release/SAC-CAUTION.md'))
+$readme=$readme.Replace('RDC Relay 1.6.0',('RDC Relay '+$ExpectedVersion))
+$warning=[IO.File]::ReadAllText((Join-Path $repo 'docs/release/SAC-CAUTION.md')).Replace('RDC Relay 1.6.0',('RDC Relay '+$ExpectedVersion))
 [IO.File]::WriteAllText((Join-Path $tree 'README.md'),$readme+[Environment]::NewLine+[Environment]::NewLine+$warning,(New-Object Text.UTF8Encoding($false)))
 [IO.File]::Copy((Join-Path $repo 'CHANGELOG.md'),(Join-Path $tree 'CHANGELOG.md'),$false)
-[IO.File]::Copy((Join-Path $repo 'docs/release/v1.6.0.md'),(Join-Path $tree 'RELEASE_NOTES.md'),$false)
+[IO.File]::Copy((Join-Path $repo ('docs/release/v'+$ExpectedVersion+'.md')),(Join-Path $tree 'RELEASE_NOTES.md'),$false)
 $wordmark=Join-Path $tree 'Assets/Wordmark'
 [void][IO.Directory]::CreateDirectory($wordmark)
 foreach($name in @('README.md','reference.png','rdc-wordmark.svg','rdc-wordmark-96.png','rdc-wordmark-120.png','rdc-wordmark-144.png','rdc-wordmark-168.png','rdc-wordmark-192.png')){
@@ -128,7 +144,7 @@ $verify=Join-Path $stage 'verify'
 $feedFiles=@(Get-ChildItem -LiteralPath (Join-Path $verify 'Source') -Force)
 if($feedFiles.Count -ne 1 -or $feedFiles[0].Name -cne 'full-host-update-manifest.json' -or $feedFiles[0].PSIsContainer){throw 'PUBLIC_LEGACY_FEED_PRESENT'}
 $verifiedFeed=[IO.File]::ReadAllText($feedFiles[0].FullName)|ConvertFrom-Json
-if($verifiedFeed.schema -ne 1 -or $verifiedFeed.architecture -cne 'full-host-gui' -or $verifiedFeed.ready -ne $false -or $verifiedFeed.sha256 -cne (Get-FileHash -LiteralPath $setup).Hash){throw 'PUBLIC_FULL_FEED_VERIFY'}
+if($verifiedFeed.schema -ne 1 -or $verifiedFeed.architecture -cne 'full-host-gui' -or $verifiedFeed.ready -ne $false -or $verifiedFeed.version -cne $ExpectedVersion -or $verifiedFeed.tag -cne ('v'+$ExpectedVersion) -or $verifiedFeed.asset -cne ('RDC.Relay.Setup.v'+$ExpectedVersion+'.exe') -or $verifiedFeed.bytes -ne (Get-Item -LiteralPath $setup).Length -or $verifiedFeed.sha256 -cne (Get-FileHash -LiteralPath $setup).Hash){throw 'PUBLIC_FULL_FEED_VERIFY'}
 foreach($row in @($m.files|Where-Object{$_.name.StartsWith('Source/')})){
  if((Get-FileHash -LiteralPath (Join-Path $verify ('FullHost/'+$row.name))).Hash -cne $row.sha256){throw 'GIT_RAW_FULL_HASH'}
 }
