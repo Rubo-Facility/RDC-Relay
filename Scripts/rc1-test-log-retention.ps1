@@ -30,6 +30,9 @@ function Invoke-RdcTestLogRetention {
     if($si.PSIsContainer -or ($si.Attributes -band [IO.FileAttributes]::ReparsePoint) -or $si.Length -gt 1MB -or $si.LastWriteTimeUtc -gt $Now){throw 'UNKNOWN_REPORT'}
     $report=Get-Content -LiteralPath $sp -Raw -Encoding UTF8|ConvertFrom-Json
     if($report.RunId -cne $dir.Name -or $report.Schema -notin @(1,2,3) -or $report.Overall -cnotin @('PASS','FAIL','NOT CHECKED') -or $report.Dirty -isnot [bool]){throw 'UNKNOWN_REPORT'}
+    # Unknown or absent profiles may be future qualification evidence.
+    # Refuse them before counting or deleting any ordinary log.
+    if($report.Profile -isnot [string] -or $report.Profile -cnotin @('Fast','Full','Release')){throw 'UNKNOWN_PROFILE'}
     # Every Release and legacy clean Full could be build evidence, including failed builds.
     # New Full reports explicitly identify build evidence. Unknown flag values fail closed.
     # Unresolved runs are never pruned, even if the original PID disappeared.

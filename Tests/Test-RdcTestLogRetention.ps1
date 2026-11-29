@@ -45,12 +45,27 @@ try{
  [IO.File]::WriteAllText((Join-Path $unknown.Dir 'foreign.txt'),'keep')
  $bad=NewRun 60
  [IO.File]::WriteAllText($bad.Summary,'invalid JSON')
+ $missingProfile=NewRun 60
+ $j=Get-Content -LiteralPath $missingProfile.Summary -Raw|ConvertFrom-Json
+ $j.PSObject.Properties.Remove('Profile')
+ [IO.File]::WriteAllText($missingProfile.Summary,($j|ConvertTo-Json -Depth 4))
+ [IO.File]::SetLastWriteTimeUtc($missingProfile.Summary,$now.AddDays(-60))
+ $futureProfile=NewRun 60 'FutureQualification'
+ $wrongCaseProfile=NewRun 60 'release'
+ $arrayProfile=NewRun 60
+ $j=Get-Content -LiteralPath $arrayProfile.Summary -Raw|ConvertFrom-Json
+ $j.Profile=@('Fast','Release')
+ [IO.File]::WriteAllText($arrayProfile.Summary,($j|ConvertTo-Json -Depth 4))
+ [IO.File]::SetLastWriteTimeUtc($arrayProfile.Summary,$now.AddDays(-60))
+ $unknownProfiles=@($missingProfile,$futureProfile,$wrongCaseProfile,$arrayProfile)
+ foreach($x in $unknownProfiles){$x.Digest=(Get-FileHash -LiteralPath $x.Summary).Hash}
  $r=Invoke-RdcTestLogRetention -Root $root -Budget 1000 -Days 30 -Keep 2 -Now $now
  Check ($r.RemovedFiles -eq 2 -and $r.RemovedBytes -eq 40 -and ![IO.File]::Exists($old.Log) -and ![IO.File]::Exists($ordinaryFull.Log)) 'age removes only old ordinary log'
  Check ([IO.File]::Exists($mid.Log) -and [IO.File]::Exists($recent.Log) -and [IO.File]::Exists($newest.Log)) 'recent ordinary runs retained'
  Check ([IO.File]::Exists($release.Log) -and [IO.File]::Exists($full.Log) -and [IO.File]::Exists($pinned.Log)) 'Release and clean Full protected'
  Check ([IO.File]::Exists($unresolved.Log) -and [IO.File]::Exists($active.Log)) 'unresolved and incomplete runs protected'
- Check ([IO.File]::Exists($unknown.Log) -and [IO.File]::Exists($bad.Log) -and $r.SkippedRuns -eq 3) 'unknown and malformed runs fail closed'
+ Check ([IO.File]::Exists($unknown.Log) -and [IO.File]::Exists($bad.Log) -and $r.SkippedRuns -eq 7) 'unknown and malformed runs fail closed'
+ Check (@($unknownProfiles|Where-Object {![IO.File]::Exists($_.Log)}).Count -eq 0 -and $r.Status -ceq 'PARTIAL') 'unknown, missing, wrong-case and array profiles are skipped'
  Check ((Get-FileHash -LiteralPath $old.Summary).Hash -ceq $old.Digest) 'summary bytes preserved'
  $r=Invoke-RdcTestLogRetention -Root $root -Budget 40 -Days 30 -Keep 2 -Now $now
  Check ($r.RemovedFiles -eq 1 -and ![IO.File]::Exists($mid.Log) -and $r.OrdinaryBytes -eq 40 -and !$r.OverBudget) 'budget prunes oldest ordinary logs'
@@ -68,6 +83,9 @@ try{
  try{$r=Invoke-RdcTestLogRetention -Root $root -Now $now;Check ($r.Status -ceq 'SKIPPED_LOCK' -and !$r.RemovedFiles) 'concurrent cleaner refused'}finally{$lock.Dispose()}
  foreach($x in @($old,$mid,$recent,$newest,$release,$full,$ordinaryFull,$pinned,$unresolved,$locked)){
   Check ((Get-FileHash -LiteralPath $x.Summary).Hash -ceq $x.Digest) 'summary unchanged across cleanup'
+ }
+ foreach($x in $unknownProfiles){
+  Check ([IO.File]::Exists($x.Log) -and (Get-FileHash -LiteralPath $x.Summary).Hash -ceq $x.Digest) 'unknown profile logs and summary preserved under budget pressure'
  }
  $success=$true
 }finally{if($success){Remove-Item -LiteralPath $root -Recurse -Force -ErrorAction Stop}}
