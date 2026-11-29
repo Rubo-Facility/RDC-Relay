@@ -28,7 +28,7 @@ function Invoke-RdcBuildTestGate {
  Assert-RdcBuildSourceIdentity $Repo $Identity
  $runner=Join-Path $Repo 'Scripts\Invoke-RdcTests.ps1'
  $exe=Join-Path $env:WINDIR 'System32\WindowsPowerShell\v1.0\powershell.exe'
- $arguments=@('-Profile',$Profile)
+ $arguments=@('-Profile',$Profile,'-PreserveEvidence')
  if($Profile -eq 'Release'){
   if($Version -cnotmatch '\A(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\z' -or $SetupSha256 -cnotmatch '\A[A-F0-9]{64}\z' -or $PortableSha256 -cnotmatch '\A[A-F0-9]{64}\z'){throw 'RDC_BUILD_ARTIFACT_IDENTITY'}
   $setup=Join-Path $Package ('RDC.Relay.Setup.v'+$Version+'.exe')
@@ -41,7 +41,7 @@ function Invoke-RdcBuildTestGate {
  try{$report=($output -join [Environment]::NewLine)|ConvertFrom-Json -ErrorAction Stop}catch{throw ('RDC_BUILD_GATE_REPORT_INVALID '+$Profile)}
  if($report.Schema -ne 3 -or $report.RunId -cnotmatch '\A[a-f0-9]{32}\z' -or $report.Profile -cne $Profile -or
     $report.Head -cne $Identity.Head -or $report.Dirty -isnot [bool] -or $report.Dirty -or
-    $report.RunnerSha256 -cne $Identity.RunnerSha256 -or $report.ReleaseQualified -isnot [bool] -or $report.ReleaseQualified){throw ('RDC_BUILD_GATE_IDENTITY '+$Profile)}
+    $report.RunnerSha256 -cne $Identity.RunnerSha256 -or $report.RetentionProtected -isnot [bool] -or !$report.RetentionProtected -or $report.ReleaseQualified -isnot [bool] -or $report.ReleaseQualified){throw ('RDC_BUILD_GATE_IDENTITY '+$Profile)}
  $reportPath=Join-Path ([IO.Path]::GetTempPath()) ('RdcRelayTestRunner\'+$report.RunId+'\summary.json')
  if(![IO.File]::Exists($reportPath) -or (Get-Item -LiteralPath $reportPath).Length -gt 1MB){throw 'RDC_BUILD_GATE_REPORT_MISSING'}
  $persisted=Get-Content -LiteralPath $reportPath -Raw -Encoding UTF8|ConvertFrom-Json -ErrorAction Stop
