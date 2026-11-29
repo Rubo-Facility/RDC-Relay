@@ -10,7 +10,12 @@ $ErrorActionPreference='Stop'
 $root=Split-Path -Parent $PSScriptRoot
 $tests=Join-Path $root 'Tests'
 $runId=[Guid]::NewGuid().ToString('N')
-$reportDir=Join-Path ([IO.Path]::GetTempPath()) ('RdcRelayTestRunner\'+$runId)
+$reportRoot=Join-Path ([IO.Path]::GetTempPath()) 'RdcRelayTestRunner'
+[void][IO.Directory]::CreateDirectory($reportRoot)
+. (Join-Path $PSScriptRoot 'rc1-test-log-retention.ps1')
+Assert-RdcRetentionDirectory $reportRoot
+$retention=Invoke-RdcTestLogRetention -Root $reportRoot
+$reportDir=Join-Path $reportRoot $runId
 [void][IO.Directory]::CreateDirectory($reportDir)
 $utf8=New-Object Text.UTF8Encoding($false)
 $results=New-Object 'System.Collections.Generic.List[object]'
@@ -290,7 +295,7 @@ if($Profile -eq 'Release'){
     )
 }
 $summary=[pscustomobject]@{
-    Schema=3;RunId=$runId;Profile=$Profile;Head=$head;Dirty=$dirty
+    Schema=3;RunId=$runId;Profile=$Profile;Head=$head;Dirty=$dirty;Retention=$retention
     Scope=$(if($Profile -eq 'Release'){'SOURCE_AND_EXACT_PUBLIC_ARTIFACTS'}else{'SOURCE_AND_ISOLATED_FIXTURES'});PlannedSuites=$plan.Count
     AutomaticOverall=$automaticOverall;ArtifactIdentity=$artifactIdentity
     DeferredReleaseGates=@($deferred|ForEach-Object{[pscustomobject]@{Gate=$_;Status='NOT CHECKED'}})
