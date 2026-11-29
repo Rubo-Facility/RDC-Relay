@@ -36,11 +36,6 @@ Check ($a.toolActivity -ceq 'working' -and -not $a.toolFault) 'owned tool start 
 $s.AddSyntheticLogLine('Remote tool completed')
 $a=$s.Snapshot()
 Check ($a.toolActivity -ceq 'hold' -and -not $a.toolFault) 'completed call retains classic activity hold'
-$successTicks=[long]$a.lastToolSuccessUtcTicks
-Check ($successTicks -gt 0 -and $successTicks -le [DateTime]::UtcNow.Ticks) 'real owned success timestamp is Host observation time'
-$fakeStore=New-Object RdcOwnerRemoteState
-$fakeStore.AddSyntheticLogLine('Remote tool completed')
-Check (($fakeStore.Snapshot()).lastToolSuccessUtcTicks -eq 0) 'fake success cannot become real evidence'
 $flags=[Reflection.BindingFlags]'Instance,NonPublic'
 ([RdcOwnerRemoteState]).GetField('activityHoldUntilUtc',$flags).SetValue($s,[DateTime]::UtcNow.AddSeconds(-2))
 Check (($s.Snapshot()).toolActivity -ceq 'idle') 'hold expiration returns shader to idle without state revision'
@@ -48,10 +43,6 @@ $s.AddSyntheticLogLine('Remote tool started')
 $s.AddSyntheticLogLine('Remote tool failed')
 $a=$s.Snapshot()
 Check ($a.toolActivity -ceq 'idle' -and $a.toolFault) 'failure ends activity and sets fault'
-Check ($a.lastToolSuccessUtcTicks -eq $successTicks) 'failed call does not advance last observed success'
-$changed=New-Object RdcOwnerRemoteState
-$changed.EnableManaged();$changed.ManagedStatus(98765,$true,'Ready','fixture');$changed.AddSyntheticLogLine('Remote tool completed');$changed.ManagedStatus(98766,$true,'Connecting','replacement fixture')
-Check (($changed.Snapshot()).lastToolSuccessUtcTicks -eq 0) 'replacement process clears previous success'
 $s.AddSyntheticLogLine('Remote tool started')
 $s.AddSyntheticLogLine('Remote tool completed')
 Check (-not ($s.Snapshot()).toolFault) 'successful tool clears previous failure'

@@ -195,48 +195,51 @@ Check ($original.Contains("Get-RdcOwnerDialogText 'owner.progress.switchName'") 
  $original.Contains('if ($answer -ne [Windows.Forms.DialogResult]::Yes) { return }')) 'translated account transition retains explicit Yes requirement'
 
 
-# Execute only the actual production diagnostic formatting functions in memory.
-# No window display, clipboard, process control, network or private state.
-$astTokens=$null;$astErrors=$null
-$diagAst=[Management.Automation.Language.Parser]::ParseFile((Join-Path $sourceRoot 'remote-window.ps1'),[ref]$astTokens,[ref]$astErrors)
-foreach($name in @('New-RdcOwnerDiagnosticSnapshot','Get-RdcOwnerDiagnosticReport')){
+# Production formatter only; no process, clipboard, network or private input.
+$t=$null;$e=$null
+$diagAst=[Management.Automation.Language.Parser]::ParseFile((Join-Path $sourceRoot 'remote-window.ps1'),[ref]$t,[ref]$e)
+foreach($name in @('Get-RdcOwnerWindowsVersion','New-RdcOwnerDiagnosticSnapshot','Get-RdcOwnerDiagnosticReport')){
  $fn=$diagAst.Find({param($n) $n -is [Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -ceq $name},$true)
- if(!$fn -or $astErrors.Count){throw ('DIAGNOSTIC_FUNCTION_MISSING '+$name)}
+ if(!$fn -or $e.Count){throw 'DIAGNOSTIC_FUNCTION_MISSING'}
  . ([scriptblock]::Create($fn.Extent.Text))
 }
 function Get-RdcOwnerDialogText([string]$key,[string]$fallback){[RdcUiLanguage]::Text($script:diagCatalog,$key,$fallback)}
 $now=[DateTime]::new(2026,11,29,12,34,56,[DateTimeKind]::Utc)
-$remote=@{state='Ready';ownership='Owned';processAlive='observed_alive';transportReady='MANAGED_READY';authState='unavailable';toolActivity='hold';processPid=987654;lastToolSuccessUtcTicks=$now.AddSeconds(-2).Ticks;status='PRIVATE_STATUS';diagnostics=@('PRIVATE_LOG');tail=@('PRIVATE_TOOL');user='PRIVATE_EMAIL';deviceId='PRIVATE_ID';path='C:\PRIVATE_PATH'}
-$snap=New-RdcOwnerDiagnosticSnapshot $remote 'MANAGED_OWNER_RC1' $now
-Check ($snap.Count -eq 10 -and $snap.Mode -ceq 'MANAGED_OWNER_RC1' -and $snap.Pid -eq 987654 -and $snap.State -ceq 'Ready' -and $snap.LastSuccess -eq $now.AddSeconds(-2).Ticks) 'snapshot retains exactly ten bounded fields'
+$remote=@{state='Ready';processAlive='observed_alive';transportReady='MANAGED_READY';toolActivity='idle';processPid=987654;status='PRIVATE_STATUS';tail=@('PRIVATE_LOG');user='PRIVATE_EMAIL';deviceId='PRIVATE_ID'}
+$header='   - Version:      0.3.4'
+$snap=New-RdcOwnerDiagnosticSnapshot $remote 'MANAGED_OWNER_RC1' $now $header
+Check ($snap.Count -eq 8 -and $snap.RemoteVersion -ceq '0.3.4' -and $snap.Pid -eq 987654) 'only eight bounded snapshot fields; actual startup version'
 $script:diagCatalog=$en
-$report=Get-RdcOwnerDiagnosticReport $snap '1.6.0' '10.0.26100' $false $now
+$report=Get-RdcOwnerDiagnosticReport $snap '1.6.0' 'Windows 11 25H2 (26200.9974)' $false $now
 $expected=[string]::Join([Environment]::NewLine,[string[]]@(
- 'RDC Relay version: 1.6.0','Windows: 10.0.26100','Host: Snapshot received',
- 'Snapshot time: 2026-11-29 12:34:56 UTC','Mode: Host-managed','Requested Remote version: latest',
- 'Actual Remote version: Unknown','Remote process: Running','Ownership: Host','Connection: Connected',
- 'Transport evidence: Confirmed (Host)','Authorization: Unconfirmed','Activity: Waiting',
- 'Last observed successful call completion: 2026-11-29 12:34:54 UTC','Divider: Software'))
-Check ($report.Export -ceq $expected -and $report.Display -ceq ($expected+[Environment]::NewLine+'PID Remote: 987654')) 'exact English exported report, local-only PID'
-Check ($report.Export -cnotmatch '987654|PRIVATE_|PID Remote:|C:\\|@') 'no private identity or raw input in export'
+ 'RDC Relay version: 1.6.0','Windows: Windows 11 25H2 (26200.9974)','Host: Running',
+ 'Snapshot time: 2026-11-29 12:34:56 UTC','Mode: Host-managed','Remote version: 0.3.4',
+ 'Remote process: Running','Connection: Connected','Authorization: Confirmed','Activity: Idle'))
+Check ($report.Export -ceq $expected -and $report.Display -ceq ($expected+[Environment]::NewLine+'PID Remote: 987654') -and $report.Rows.Count -eq 11) 'exact compact report; PID local'
+Check ($report.Export -cnotmatch '987654|PRIVATE_|PID Remote:|Requested|Ownership|Transport evidence|Divider|Last observed') 'export excludes private and redundant telemetry'
+Check (@($report.Rows|Where-Object {$_.Label -ceq 'Authorization' -and $_.Tone -ceq 'good'}).Count -eq 1) 'confirmed auth positive semantic color'
 $script:diagCatalog=$ru
-$rr=Get-RdcOwnerDiagnosticReport $snap '1.6.0' '10.0.26100' $true $now
-Check ($rr.Export.Contains('Соединение: Подключён') -and $rr.Export.Contains('Разделитель: GPU') -and $rr.Export.Contains('Режим: Управление Host') -and $rr.Display.EndsWith('PID Remote: 987654') -and !$rr.Export.Contains('987654')) 'Russian report and renderer labels localized'
+$rr=Get-RdcOwnerDiagnosticReport $snap '1.6.0' 'Windows 11 25H2 (26200.9974)' $false $now
+Check ($rr.Export.Contains('Авторизация: Подтверждена') -and $rr.Export.Contains('Версия Remote: 0.3.4') -and !$rr.Export.Contains('987654')) 'Russian localized compact report'
 $script:diagCatalog=$en
 foreach($when in @($now.AddSeconds(5.001),$now.AddSeconds(-1))){
- $stale=Get-RdcOwnerDiagnosticReport $snap '1.6.0' '10.0.26100' $false $when
- Check ($stale.Export.Contains('Host: Unknown') -and $stale.Export.Contains('Connection: Unknown') -and $stale.Display.EndsWith('PID Remote: Unknown') -and !$stale.Export.Contains('2026-11-29')) 'expired or future snapshot does not imply current evidence'
+ $stale=Get-RdcOwnerDiagnosticReport $snap '1.6.0' '' $false $when
+ Check ($stale.Export.Contains('Host: Unknown') -and $stale.Export.Contains('Connection: Unknown') -and $stale.Display.EndsWith('PID Remote: Unknown')) 'expired or future evidence unknown'
 }
-$fake=Get-RdcOwnerDiagnosticReport (New-RdcOwnerDiagnosticSnapshot $remote 'FAKE_ONLY_RC1' $now) '1.6.0' '10.0.26100' $false $now
-Check ($fake.Export.Contains('Mode: Test') -and $fake.Export.Contains('Connection: Unknown') -and $fake.Display.EndsWith('PID Remote: Unknown')) 'fake mode cannot claim real Remote'
-$remote.state='PRIVATE_STATE';$remote.ownership='PRIVATE_OWNER';$remote.transportReady='PRIVATE_TRANSPORT';$remote.authState='PRIVATE_AUTH';$remote.toolActivity='PRIVATE_ACTIVITY';$remote.processPid='PRIVATE_PID';$remote.lastToolSuccessUtcTicks=$now.AddSeconds(1).Ticks
-$bad=Get-RdcOwnerDiagnosticReport (New-RdcOwnerDiagnosticSnapshot $remote 'MANAGED_OWNER_RC1' $now) 'PRIVATE_VERSION' 'PRIVATE_OS' $false $now
-Check ($bad.Export -cnotmatch 'PRIVATE_' -and $bad.Display.EndsWith('PID Remote: Unknown') -and $bad.Export.Contains('Last observed successful call completion: Unknown')) 'malformed enum, PID, version, OS and future completion fail closed'
-$remote.processAlive='observed_exited';$remote.processPid=987654;$remote.lastToolSuccessUtcTicks=$now.AddSeconds(-1).Ticks
-$dead=Get-RdcOwnerDiagnosticReport (New-RdcOwnerDiagnosticSnapshot $remote 'MANAGED_OWNER_RC1' $now) '1.6.0' '10.0.26100' $false $now
-Check ($dead.Export.Contains('Remote process: Not running') -and $dead.Display.EndsWith('PID Remote: Unknown') -and $dead.Export.Contains('Last observed successful call completion: Unknown')) 'exited process has no current PID or success'
-$none=Get-RdcOwnerDiagnosticReport $null '1.6.0' '' $false $now
-Check ($none.Export.Contains('Host: Unknown') -and $none.Export.Contains('Windows: Unknown')) 'absent snapshot and unverified OS are unknown'
+$remote.state='AuthPending';$remote.transportReady='not_connected'
+$pending=Get-RdcOwnerDiagnosticReport (New-RdcOwnerDiagnosticSnapshot $remote 'MANAGED_OWNER_RC1' $now $header) '1.6.0' '' $false $now
+Check ($pending.Export.Contains('Authorization: Sign-in required')) 'explicit auth pending distinct'
+$remote.state='Ready'
+$unproved=Get-RdcOwnerDiagnosticReport (New-RdcOwnerDiagnosticSnapshot $remote 'MANAGED_OWNER_RC1' $now $header) '1.6.0' '' $false $now
+Check ($unproved.Export.Contains('Authorization: Unknown')) 'unproved Ready does not establish auth'
+foreach($badHeader in @('   - Version: 0.3.4 PRIVATE',('   - Version: 0.3.4'+[Environment]::NewLine+'   - Version: 0.3.5'),'')){
+ $bad=New-RdcOwnerDiagnosticSnapshot $remote 'MANAGED_OWNER_RC1' $now $badHeader
+ Check (!$bad.RemoteVersion) 'missing malformed or conflicting version unknown'
+}
+$fake=New-RdcOwnerDiagnosticSnapshot $remote 'FAKE_ONLY_RC1' $now $header
+Check (!$fake.RemoteVersion -and !$fake.Pid -and $fake.State -ceq 'Unknown') 'fake session not actual version or PID'
+$os=Get-RdcOwnerWindowsVersion
+Check ($os -cmatch '\AWindows (10|11|[0-9]{1,3}\.[0-9]{1,3})( [0-9]{2}H[12])? \([0-9]{4,9}(\.[0-9]{1,9})?\)\z') 'real local Windows metadata available without Host assembly'
 
 Write-Output ('RC1_OWNER_LANGUAGE_PASS='+$pass+' FAIL='+$fail)
 if($fail){exit 1}
