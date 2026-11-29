@@ -232,7 +232,7 @@ Check ($pending.Export.Contains('Authorization: Sign-in required')) 'explicit au
 $remote.state='Ready'
 $unproved=Get-RdcOwnerDiagnosticReport (New-RdcOwnerDiagnosticSnapshot $remote 'MANAGED_OWNER_RC1' $now $header) '1.6.0' '' $false $now
 Check ($unproved.Export.Contains('Authorization: Unknown')) 'unproved Ready does not establish auth'
-foreach($badHeader in @('   - Version: 0.3.4 PRIVATE','   - Version: 0.3.4'+[Environment]::NewLine+'   - Version: 0.3.5','')){
+foreach($badHeader in @('   - Version: 0.3.4 PRIVATE',('   - Version: 0.3.4'+[Environment]::NewLine+'   - Version: 0.3.5'),'')){
  $bad=New-RdcOwnerDiagnosticSnapshot $remote 'MANAGED_OWNER_RC1' $now $badHeader
  Check (!$bad.RemoteVersion) 'missing malformed or conflicting version unknown'
 }
