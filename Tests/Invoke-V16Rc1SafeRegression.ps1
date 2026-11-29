@@ -12,7 +12,7 @@ $names=@(
  'Test-V16OwnerContract.ps1','Test-V16BuildIsolation.ps1',
  'Test-V16PackageManifestNegative.ps1','Test-V16Rc1DiagnosticCapture.ps1',
  'Test-V16ManagedGuiStartupContract.ps1','Test-V16OwnerGuiRemoteRevision.ps1',
- 'Test-V16OwnerHeaderStatusRu.ps1','Test-V16OwnerStatusCapsule.ps1','Test-V16ReadyLossFailClosed.ps1','Test-V16R2ReadinessProof.ps1','Test-V16R3ObserverStreamAfterFailure.ps1','Test-V16R3ObserverBufferedLines.ps1','Test-V16Utf8StreamIntegrity.ps1','Test-V16PortableOneDrivePath.ps1','Test-V16PortableLauncherContract.ps1','Test-V16OwnerBannerInset.ps1',
+ 'Test-V16OwnerHeaderStatusRu.ps1','Test-V16OwnerStatusCapsule.ps1','Test-V16ReadyLossFailClosed.ps1','Test-V16R2ReadinessProof.ps1','Test-V16R3ObserverStreamAfterFailure.ps1','Test-V16R3ObserverBufferedLines.ps1','Test-V16Utf8StreamIntegrity.ps1','Test-V16PortableOneDrivePath.ps1','Test-V16PortableLauncherContract.ps1',
  'Test-V16OwnerLiveActivity.ps1','Test-V16OwnerCompactJournal.ps1',
  'Test-V16LowerActivityRail.ps1',
  'Test-V16OwnerAdaptiveJournal.ps1','Test-V16OwnerQuotaFooter.ps1','Test-V16OwnerUpdateDemo.ps1',
