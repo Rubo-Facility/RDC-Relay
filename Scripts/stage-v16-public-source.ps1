@@ -1,7 +1,8 @@
 ﻿param(
  [Parameter(Mandatory=$true)][string]$PublicStage,
  [ValidateSet('1.6.0','1.6.1')][string]$ExpectedVersion='1.6.0',
- [string]$ExpectedSetupSha256='', [string]$ExpectedPortableSha256='', [string]$ExpectedSourceHead=''
+ [string]$ExpectedSetupSha256='', [string]$ExpectedPortableSha256='', [string]$ExpectedSourceHead='',
+ [string]$ExpectedPublicBaseHead=''
 )
 $ErrorActionPreference='Stop'
 $repo=Split-Path -Parent $PSScriptRoot
@@ -9,7 +10,7 @@ $package=Join-Path $PublicStage 'package'
 $setup=Join-Path $package ('RDC.Relay.Setup.v'+$ExpectedVersion+'.exe')
 $portable=Join-Path $PublicStage ('RDC.Relay.v'+$ExpectedVersion+'.Portable.zip')
 if($ExpectedVersion -ceq '1.6.1'){
- if($ExpectedSourceHead -cnotmatch '^[a-f0-9]{40}$' -or $ExpectedSetupSha256 -cnotmatch '^[A-F0-9]{64}$' -or $ExpectedPortableSha256 -cnotmatch '^[A-F0-9]{64}$'){throw 'PUBLIC_STAGE_EXPECTED_IDENTITY'}
+ if($ExpectedPublicBaseHead -cnotmatch '^[a-f0-9]{40}$' -or $ExpectedSourceHead -cnotmatch '^[a-f0-9]{40}$' -or $ExpectedSetupSha256 -cnotmatch '^[A-F0-9]{64}$' -or $ExpectedPortableSha256 -cnotmatch '^[A-F0-9]{64}$'){throw 'PUBLIC_STAGE_EXPECTED_IDENTITY'}
  . (Join-Path $repo 'Tests/Read-RdcPublicArtifactIntegrity.ps1')
  [void](Read-RdcPublicArtifactIntegrity -Package $package -Portable $portable -ExpectedVersion $ExpectedVersion -ExpectedSetupSha256 $ExpectedSetupSha256 -ExpectedPortableSha256 $ExpectedPortableSha256)
  $evidence=[IO.File]::ReadAllText((Join-Path $PublicStage 'build-test-evidence.json'))|ConvertFrom-Json
@@ -92,14 +93,67 @@ an inactive feed as an available automatic update.
 $readme=$readme.Replace('RDC Relay 1.6.0',('RDC Relay '+$ExpectedVersion))
 $warning=[IO.File]::ReadAllText((Join-Path $repo 'docs/release/SAC-CAUTION.md')).Replace('RDC Relay 1.6.0',('RDC Relay '+$ExpectedVersion))
 [IO.File]::WriteAllText((Join-Path $tree 'README.md'),$readme+[Environment]::NewLine+[Environment]::NewLine+$warning,(New-Object Text.UTF8Encoding($false)))
-[IO.File]::Copy((Join-Path $repo 'CHANGELOG.md'),(Join-Path $tree 'CHANGELOG.md'),$false)
-[IO.File]::Copy((Join-Path $repo ('docs/release/v'+$ExpectedVersion+'.md')),(Join-Path $tree 'RELEASE_NOTES.md'),$false)
+$notesPath=Join-Path $repo ('docs/release/v'+$ExpectedVersion+'.md')
+if($ExpectedVersion -ceq '1.6.1'){
+ # Preserve the already published, owner-approved bilingual presentation.
+ # Only these exact ancillary files are taken from the explicitly verified
+ # public baseline, never runtime files or its active feed.
+ $basePaths=@('.gitattributes','.gitignore','README.md','README.en.md','CHANGELOG.md','Assets/README/Wordmark.svg','Scripts/Generate-RdcWordmark.ps1')
+ $basePaths+=@('README.md','reference.png','rdc-wordmark.svg','rdc-wordmark-96.png','rdc-wordmark-120.png','rdc-wordmark-144.png','rdc-wordmark-168.png','rdc-wordmark-192.png'|ForEach-Object{'Assets/Wordmark/'+$_})
+ $baseDir=Join-Path $stage 'public-base'
+ [void][IO.Directory]::CreateDirectory($baseDir)
+ # Read Git blobs as bytes rather than archive/checkout data, which may
+ # apply CRLF attributes. These fixed paths are the sole baseline inputs.
+ foreach($name in $basePaths){
+  $blob=(& git -C $repo rev-parse ($ExpectedPublicBaseHead+':'+$name)).Trim()
+  if($LASTEXITCODE -ne 0 -or $blob -cnotmatch '^[a-f0-9]{40}$'){throw 'PUBLIC_BASE_BLOB'}
+  $length=(& git -C $repo cat-file -s $blob).Trim()
+  if($LASTEXITCODE -ne 0 -or $length -cnotmatch '^\d+$' -or [long]$length -gt 10MB){throw 'PUBLIC_BASE_SIZE'}
+  $dest=Join-Path $baseDir $name
+  [void][IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($dest))
+  $psi=New-Object Diagnostics.ProcessStartInfo
+  $psi.FileName='git.exe';$psi.Arguments='-C "'+$repo+'" cat-file blob '+$blob
+  $psi.UseShellExecute=$false;$psi.RedirectStandardOutput=$true
+  $proc=[Diagnostics.Process]::Start($psi)
+  $stream=[IO.File]::Open($dest,[IO.FileMode]::CreateNew,[IO.FileAccess]::Write,[IO.FileShare]::None)
+  try{
+   $proc.StandardOutput.BaseStream.CopyTo($stream)
+   if(!$proc.WaitForExit(10000) -or $proc.ExitCode -ne 0 -or $stream.Length -ne [long]$length){throw 'PUBLIC_BASE_COPY'}
+  }finally{$stream.Dispose();$proc.Dispose()}
+  if(((& git -C $repo hash-object --no-filters -- $dest).Trim()) -cne $blob -or $LASTEXITCODE -ne 0){throw 'PUBLIC_BASE_BLOB_VERIFY'}
+ }
+ foreach($name in @('.gitattributes','.gitignore','Assets/README/Wordmark.svg')){
+  $dest=Join-Path $tree $name
+  [void][IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($dest))
+  [IO.File]::Copy((Join-Path $baseDir $name),$dest,$false)
+ }
+ foreach($name in @('README.md','README.en.md')){
+  $original=[IO.File]::ReadAllText((Join-Path $baseDir $name))
+  if(!$original.Contains('Assets/README/Wordmark.svg') -or !$original.Contains('RDC Relay 1.6.0')){throw 'PUBLIC_BASE_README'}
+  $updated=$original.Replace('RDC Relay 1.6.0',('RDC Relay '+$ExpectedVersion))
+  [IO.File]::WriteAllText((Join-Path $tree $name),$updated,(New-Object Text.UTF8Encoding($false)))
+ }
+ $changelog=[IO.File]::ReadAllText((Join-Path $baseDir 'CHANGELOG.md'))
+ if(([regex]::Matches($changelog,'(?m)^## 1\.6\.0 —')).Count -ne 1 -or $changelog -match '(?m)^## 1\.5\.'){throw 'PUBLIC_BASE_CHANGELOG'}
+ $notes=[IO.File]::ReadAllText($notesPath)
+ $cut=$notes.IndexOf('## Совместимость с Windows 11 / Windows 11 compatibility',[StringComparison]::Ordinal)
+ if($cut -lt 0){throw 'PUBLIC_CANDIDATE_NOTES'}
+ $candidate=$notes.Substring(0,$cut).TrimEnd()+[Environment]::NewLine+[Environment]::NewLine
+ $at=$changelog.IndexOf('## 1.6.0 —',[StringComparison]::Ordinal)
+ $changelog=$changelog.Insert($at,$candidate)
+ [IO.File]::WriteAllText((Join-Path $tree 'CHANGELOG.md'),$changelog,(New-Object Text.UTF8Encoding($false)))
+}else{
+ [IO.File]::Copy((Join-Path $repo 'CHANGELOG.md'),(Join-Path $tree 'CHANGELOG.md'),$false)
+}
+[IO.File]::Copy($notesPath,(Join-Path $tree 'RELEASE_NOTES.md'),$false)
 $wordmark=Join-Path $tree 'Assets/Wordmark'
 [void][IO.Directory]::CreateDirectory($wordmark)
 foreach($name in @('README.md','reference.png','rdc-wordmark.svg','rdc-wordmark-96.png','rdc-wordmark-120.png','rdc-wordmark-144.png','rdc-wordmark-168.png','rdc-wordmark-192.png')){
- [IO.File]::Copy((Join-Path $repo ('Assets/Wordmark/'+$name)),(Join-Path $wordmark $name),$false)
+ $wordmarkSource=if($ExpectedVersion -ceq '1.6.1'){$baseDir}else{$repo}
+ [IO.File]::Copy((Join-Path $wordmarkSource ('Assets/Wordmark/'+$name)),(Join-Path $wordmark $name),$false)
 }
-[IO.File]::Copy((Join-Path $PSScriptRoot 'Generate-RdcWordmark.ps1'),(Join-Path $tree 'Scripts/Generate-RdcWordmark.ps1'),$false)
+$generator=if($ExpectedVersion -ceq '1.6.1'){Join-Path $baseDir 'Scripts/Generate-RdcWordmark.ps1'}else{Join-Path $PSScriptRoot 'Generate-RdcWordmark.ps1'}
+[IO.File]::Copy($generator,(Join-Path $tree 'Scripts/Generate-RdcWordmark.ps1'),$false)
 [IO.File]::Copy((Join-Path $PSScriptRoot 'build-v16-public-source.ps1'),(Join-Path $tree 'Scripts\build-release.ps1'),$true)
 # Verify complete package resources and ZIP contents separately.
 $z=[IO.Compression.ZipFile]::OpenRead($portable)
