@@ -67,10 +67,11 @@ $setupAsm=[Reflection.Assembly]::Load([byte[]]$identity.Bytes)
 $launchAsm=[Reflection.Assembly]::Load([IO.File]::ReadAllBytes($launcher))
 $setupType=$setupAsm.GetType('RdcRc1CandidateSetup',$true)
 $launchType=$launchAsm.GetType('RdcRc1CandidateLauncher',$true)
-$validate=$setupType.GetMethod('ValidateSource',$binding)
-$portable=$launchType.GetMethod('ValidatePortablePackage',$binding)
-[void]$validate.Invoke($null,@($Package))
-[void]$portable.Invoke($null,@($Package))
+[Reflection.MethodInfo]$validateMethod=$setupType.GetMethod('ValidateSource',$binding)
+[Reflection.MethodInfo]$portableMethod=$launchType.GetMethod('ValidatePortablePackage',$binding)
+if(!$validateMethod -or !$portableMethod){throw 'COMPILED_VALIDATOR_METHOD_MISSING'}
+[void]$validateMethod.Invoke($null,@($Package))
+[void]$portableMethod.Invoke($null,@($Package))
 Check $true 'actual compiled Setup and Launcher accept same exact manifest'
 Check ($setupType.GetMethod('ValidatedCandidateDisplayVersion',$binding).Invoke($null,@($Package)) -ceq $ExpectedVersion) 'actual compiled Setup confirmation numeric version'
 $resourceNames=@($setupAsm.GetManifestResourceNames())
@@ -119,16 +120,22 @@ try{
  }
  $mp=Join-Path $trial 'owner-source-manifest.json'
  $old=[IO.File]::ReadAllText($mp)
- function Refuse($method,$label){
-  $denied=$false;try{[void]$method.Invoke($null,@($trial))}catch{$denied=$true}
+ function Refuse([Reflection.MethodInfo]$method,[string]$reason,[string]$label){
+  $denied=$false
+  try{[void]$method.Invoke($null,[object[]]@($trial.PSObject.BaseObject))}
+  catch{
+   $exception=$_.Exception
+   while($exception.InnerException -and ($exception -is [Management.Automation.MethodInvocationException] -or $exception -is [Reflection.TargetInvocationException])){$exception=$exception.InnerException}
+   if(($exception -is [InvalidOperationException] -or $exception -is [IO.IOException]) -and $exception.Message -ceq $reason){$denied=$true}else{throw}
+  }
   Check $denied $label
  }
  [IO.File]::WriteAllText($mp,$old.Replace($expectedKind,'PRIVATE_FULL_RC1'))
- Refuse $validate 'Setup refuses RC1-kind substitution'
- Refuse $portable 'Launcher refuses RC1-kind substitution'
+ Refuse $validateMethod 'RC1_BAD_CANDIDATE' 'Setup refuses RC1-kind substitution'
+ Refuse $portableMethod 'RC1_PORTABLE_MANIFEST_MODE_REFUSED' 'Launcher refuses RC1-kind substitution'
  [IO.File]::WriteAllText($mp,$old)
  [IO.File]::AppendAllText((Join-Path $trial 'Source/version.txt'),'tamper')
- Refuse $validate 'Setup rejects altered version file'
- Refuse $portable 'Launcher rejects altered version file'
+ Refuse $validateMethod 'V16_METADATA_VERSION_FILE' 'Setup rejects altered version file'
+ Refuse $portableMethod 'RC1_PORTABLE_FILE_HASH_REFUSED' 'Launcher rejects altered version file'
 }finally{if([IO.Directory]::Exists($trial)){[IO.Directory]::Delete($trial,$true)}}
 Write-Output ('RDC_V16_QUALIFICATION_PASS='+$pass+' FAIL=0')
