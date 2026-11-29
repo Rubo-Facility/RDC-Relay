@@ -69,11 +69,20 @@ try{
    if($key -ceq 'update.ps1'){continue} # module filename, not a translation key
    [void]$used.Add($key)
   }
+  # Direct literal calls also catch a newly introduced namespace.
+  foreach($callPattern in @(
+    "(?:Get-RdcOwnerUiText|Get-RdcOwnerDialogText|Get-Rc1JournalUiText|Get-RdcOwnerNoticeText)\s+'([^']+)'",
+    'RdcUiLanguage\.Text\(\s*catalog\s*,\s*"([^"]+)"'
+  )){
+   foreach($match in [regex]::Matches($sourceText,$callPattern)){[void]$used.Add($match.Groups[1].Value)}
+  }
  }
  $missing=@($used|Where-Object{-not $ru.ContainsKey($_) -or -not $en.ContainsKey($_)}|Sort-Object -CaseSensitive)
  Check ($used.Count -gt 0 -and $missing.Count -eq 0) ('all '+$used.Count+' current literal UI binding keys exist in both catalogs; missing='+($missing -join ','))
  $machine=@('Remote Connection','START','STOP','GET_SNAPSHOT','GET_EVENTS','REMOTE_ACTION','OPEN_EXTERNAL','AuthPending','Ready')
  Check (@($machine|Where-Object{$ru.ContainsKey($_) -or $en.ContainsKey($_)}).Count -eq 0) 'invariant machine values are not translation keys'
+ $ownerText=[IO.File]::ReadAllText((Join-Path $sourceRoot 'rc1-owner-gui.ps1'))
+ Check (@(@('Remote Connection','GET_SNAPSHOT','REMOTE_ACTION','AuthPending')|Where-Object{-not $ownerText.Contains($_)}).Count -eq 0) 'protected protocol and vendor markers remain in Owner source'
  Check ([RdcUiLanguage]::Text($en,'tray.menu.start','Запустить') -ceq 'Start' -and
   [RdcUiLanguage]::Text($ru,'tray.menu.start','X') -ceq 'Запустить') 'fixed UI keys produce correct English and Russian labels'
  Check ([RdcUiLanguage]::Text($en,'missing.translation.key','Русский резерв') -ceq 'Русский резерв') 'missing key falls back to Russian without an exception'
