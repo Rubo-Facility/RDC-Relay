@@ -20,20 +20,16 @@ $node=$ast.Find({param($n)
 },$true)
 if(-not $node){throw 'G120_PRODUCTION_ROUNDED_BUTTON_CODE_NOT_FOUND'}
 Add-Type -TypeDefinition $node.Value -ReferencedAssemblies System.Windows.Forms,System.Drawing
-Check ($raw.Contains("$accountButton.Text = 'Аккаунт'") -and
+Check ($raw.Contains('$accountButton.Text = ''Аккаунт''') -and
  $raw.Contains('$accountButton.ShowMenuChevron = $true') -and
- $raw.Contains("$accountButton.AccessibleName = 'Аккаунт, открыть меню'") -and
- -not $raw.Contains("$accountButton.Text = 'Аккаунт ▾'")) 'Account text and native left dropdown glyph configured separately'
+ $raw.Contains('$accountButton.AccessibleName = ''Аккаунт, открыть меню''') -and
+ -not $raw.Contains('$accountButton.Text = ''Аккаунт ▾''')) 'Account text and native left dropdown glyph configured separately'
 Check ($raw.Contains('$accountMenu.Show($accountButton,(New-Object Drawing.Point(0,$accountButton.Height)))')) 'Account menu opening behavior unchanged'
-Check ($raw.Contains("$finish.Glyph = [RdcButtonGlyph]::Stop") -and
- $raw.Contains("$finish.Text = 'Остановить'")) 'Stop content and glyph preserved'
-Check ($raw.Contains('Rectangle iconRect = GetGroupIconBounds(textSize.Width)') -and
- $raw.Contains('DrawMenuChevron(e.Graphics,iconRect,content)') -and
- $raw.Contains('DrawGlyph(e.Graphics,iconRect,content)')) 'Account and Stop use exactly the same group bounds in actual paint code'
+Check ($raw.Contains('$finish.Glyph = [RdcButtonGlyph]::Stop') -and
+ $raw.Contains('$finish.Text = ''Остановить''')) 'Stop content and glyph preserved'
 $flags=[Reflection.BindingFlags]'Instance,NonPublic'
 $paint=[RdcRoundedButton].GetMethod('OnPaint',$flags)
-$groupBounds=[RdcRoundedButton].GetMethod('GetGroupIconBounds',$flags)
-if(-not $paint -or -not $groupBounds){throw 'G120_PAINT_OR_GROUP_BOUNDS_MISSING'}
+if(!$paint){throw 'PRODUCTION_PAINT_MISSING'}
 function Make-Button([string]$text,[bool]$chevron,[int]$width,[int]$height){
  $b=New-Object RdcRoundedButton
  $b.Text=$text
@@ -48,73 +44,57 @@ function Paint-Button($button) {
  $graphics=[Drawing.Graphics]::FromImage($bmp)
  try {
   $graphics.Clear([Drawing.Color]::Magenta)
-  $event=New-Object Windows.Forms.PaintEventArgs($graphics,$button.ClientRectangle)
-  [void]$paint.Invoke($button,[object[]]@($event.PSObject.BaseObject))
- }finally{$graphics.Dispose()}
- return $bmp
+  $paintArgs=New-Object Windows.Forms.PaintEventArgs($graphics,$button.ClientRectangle)
+  [void]$paint.Invoke($button,[object[]]@($paintArgs.PSObject.BaseObject))
+ }finally{if($paintArgs){$paintArgs.Dispose()};$graphics.Dispose()}
+ return ,$bmp
 }
-$sizeCases=@(@(120,36),@(144,43),@(160,48))
-foreach($dim in $sizeCases){
- $width=[int]$dim[0];$height=[int]$dim[1]
- $account=Make-Button 'Аккаунт' $true $width $height
- $sameTextStop=Make-Button 'Аккаунт' $false $width $height
- $realStop=Make-Button 'Остановить' $false $width $height
- $plain=Make-Button 'Аккаунт' $false $width $height
- try{
-  $sameTextStop.Glyph=[RdcButtonGlyph]::Stop
-  $realStop.Glyph=[RdcButtonGlyph]::Stop
-  $tflags=[Windows.Forms.TextFormatFlags]::VerticalCenter -bor
-   [Windows.Forms.TextFormatFlags]::SingleLine -bor
-   [Windows.Forms.TextFormatFlags]::NoPadding
-  $tw=[Windows.Forms.TextRenderer]::MeasureText($account.Text,$account.Font,
-   [Drawing.Size]::new([int]::MaxValue,$height),$tflags).Width
-  $iconRect=[Drawing.Rectangle]$groupBounds.Invoke($account,[object[]]@([int]$tw))
-  $groupWidth=12+7+$tw
-  $expectedLeft=[Math]::Max(5,[int][Math]::Floor(($width-$groupWidth)/2))
-  Check ($iconRect.Left -eq $expectedLeft -and $iconRect.Width -eq 12 -and
-   $iconRect.Height -eq 12 -and
-   [Math]::Abs(($iconRect.Left+$groupWidth/2.0)-($width/2.0)) -le 1) ('chevron + Account text have one centered group at '+$width+'px')
-  $groupTextLeft=$iconRect.Right+7
-  Check ($iconRect.Right -lt $groupTextLeft -and
-   ($groupTextLeft+$tw) -le ($width-4) -and
-   $iconRect.Left -ge 5) ('left chevron and Account text fit with Stop-like 7px gap at '+$width+'px')
-  $accountBmp=Paint-Button $account
-  $stopBmp=Paint-Button $sameTextStop
-  $plainBmp=Paint-Button $plain
-  try {
-   $textDiff=0;$glyphDiff=0;$arrowInk=0;$textInk=0
-   $inkMin=$width;$inkMax=-1
-   for($y=0;$y -lt $height;$y++){
-    for($x=0;$x -lt $width;$x++){
-     $acct=$accountBmp.GetPixel($x,$y)
-     $stop=$stopBmp.GetPixel($x,$y)
-     # Account and Stop use literally the same painted text layout.
-     if($x -ge $groupTextLeft -and $acct.ToArgb() -ne $stop.ToArgb()){$textDiff++}
-     if($x -ge $iconRect.Left -and $x -lt $iconRect.Right -and
-      $acct.ToArgb() -ne $stop.ToArgb()){$glyphDiff++}
-     if($acct.R -gt 175 -and $acct.G -gt 175 -and $acct.B -gt 175) {
-      $inkMin=[Math]::Min($inkMin,$x)
-      $inkMax=[Math]::Max($inkMax,$x)
-      if($x -ge $iconRect.Left -and $x -lt $iconRect.Right){$arrowInk++}
-      if($x -ge $groupTextLeft){$textInk++}
-     }
-    }
+# Use the visible ink of the actual paint path, not fixed glyph dimensions
+# or equality with another button's pixels. White is injected test foreground.
+function ContentRuns([Drawing.Bitmap]$image){
+ $runs=New-Object 'System.Collections.Generic.List[object]'
+ $start=-1;$minY=$image.Height;$maxY=-1
+ for($x=0;$x -le $image.Width;$x++){
+  $has=$false;$top=$image.Height;$bottom=-1
+  if($x -lt $image.Width){
+   for($y=0;$y -lt $image.Height;$y++){
+    $c=$image.GetPixel($x,$y)
+    if($c.R -gt 175 -and $c.G -gt 175 -and $c.B -gt 175){$has=$true;$top=[Math]::Min($top,$y);$bottom=[Math]::Max($bottom,$y)}
    }
-   Check ($textDiff -eq 0 -and $glyphDiff -gt 5) ('Account text pixels match Stop grouping, only icon changes at '+$width+'px')
-   Check ($arrowInk -gt 4 -and $textInk -gt 20 -and
-    $inkMin -lt $groupTextLeft -and $inkMax -ge $groupTextLeft) ('visible chevron on left of label, both readable at '+$width+'px')
-   Check ([Math]::Abs((($inkMin+$inkMax)/2.0)-($width/2.0)) -le 5) ('actual painted full visual group approximately centered at '+$width+'px')
-   $plainDiff=0
-   for($y=0;$y -lt $height;$y++){for($x=0;$x -lt $width;$x++){
-    if($x -ge $groupTextLeft -and
-     $plainBmp.GetPixel($x,$y).ToArgb() -ne $accountBmp.GetPixel($x,$y).ToArgb()){$plainDiff++}
-   }}
-   Check ($plainDiff -gt 10) ('group-centered text differs from rejected label-only centering at '+$width+'px')
-  }finally{$accountBmp.Dispose();$stopBmp.Dispose();$plainBmp.Dispose()}
-  Check (-not $realStop.ShowMenuChevron -and
-   $realStop.Glyph -eq [RdcButtonGlyph]::Stop -and
-   $plain.Glyph -eq [RdcButtonGlyph]::None) ('Stop and plain button branches unchanged at '+$width+'px')
- }finally{$account.Dispose();$sameTextStop.Dispose();$realStop.Dispose();$plain.Dispose()}
+  }
+  if($has){if($start -lt 0){$start=$x};$minY=[Math]::Min($minY,$top);$maxY=[Math]::Max($maxY,$bottom)}
+  elseif($start -ge 0){$runs.Add([Drawing.Rectangle]::FromLTRB($start,$minY,$x,$maxY+1));$start=-1;$minY=$image.Height;$maxY=-1}
+ }
+ return $runs.ToArray()
+}
+foreach($dim in @(@(120,36),@(144,43),@(160,48))){
+ $width=$dim[0];$height=$dim[1]
+ foreach($caption in @('Аккаунт','Account')){
+  $plain=Make-Button $caption $false $width $height
+  $plain.ForeColor=[Drawing.Color]::White
+  $plainImage=Paint-Button $plain
+  try{
+   $plainRuns=@(ContentRuns $plainImage)
+   if(!$plainRuns.Count){throw 'REFERENCE_TEXT_MISSING'}
+   $plainWidth=$plainRuns[-1].Right-$plainRuns[0].Left
+   foreach($kind in @('menu','stop','play')){
+    $btn=Make-Button $caption ($kind -eq 'menu') $width $height
+    $btn.ForeColor=[Drawing.Color]::White
+    if($kind -eq 'stop'){$btn.Glyph=[RdcButtonGlyph]::Stop}
+    if($kind -eq 'play'){$btn.Glyph=[RdcButtonGlyph]::Play}
+    $image=Paint-Button $btn
+    try{
+     $runs=@(ContentRuns $image)
+     $label=$kind+' '+$caption+' '+$width+'x'+$height
+     Check ($runs.Count -ge 2 -and $runs[0].Left -gt 1 -and $runs[-1].Right -lt $width-1 -and @($runs|Where-Object{$_.Top -le 1 -or $_.Bottom -ge $height-1}).Count -eq 0) ('content fits '+$label)
+     if($runs.Count -lt 2){continue}
+     $textWidth=$runs[-1].Right-$runs[1].Left
+     Check ([Math]::Abs($textWidth-$plainWidth) -le 2 -and $runs[0].Right -lt $runs[1].Left) ('left glyph and full label visible '+$label)
+     Check ([Math]::Abs((($runs[0].Left+$runs[-1].Right)/2.0)-($width/2.0)) -le 5) ('painted group centered '+$label)
+    }finally{$image.Dispose();$btn.Dispose()}
+   }
+  }finally{$plainImage.Dispose();$plain.Dispose()}
+ }
 }
 $button=Make-Button 'Аккаунт' $true 120 36
 try{
@@ -129,6 +109,12 @@ try{
    [void]$up.Invoke($button,[object[]]@([Windows.Forms.KeyEventArgs]::new($key)))
   }
   Check ($button.Tag -eq 2) 'Account menu button retains Space/Enter keyboard activation'
+  $button.Enabled=$false
+  foreach($key in @([Windows.Forms.Keys]::Space,[Windows.Forms.Keys]::Enter)){
+   [void]$down.Invoke($button,[object[]]@([Windows.Forms.KeyEventArgs]::new($key)))
+   [void]$up.Invoke($button,[object[]]@([Windows.Forms.KeyEventArgs]::new($key)))
+  }
+  Check ($button.Tag -eq 2) 'disabled button rejects keyboard activation'
  }finally{$button.remove_Click($listener)}
 }finally{$button.Dispose()}
 Write-Output ('RC1_ACCOUNT_BUTTON_GROUP_CENTER_PASS='+$pass+' FAIL='+$fail)
