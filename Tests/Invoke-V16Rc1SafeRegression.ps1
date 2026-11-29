@@ -1,4 +1,5 @@
-# Existing isolated AST/compile/fake-only regression inventory. Never starts RC1 Host/GUI or Remote.
+# Historical mixed regression inventory; NOT the approved current Full/Release gate.
+# Some entries require isolated OS/desktop fixtures. Do not blanket-run on a live desktop.
 $ErrorActionPreference='Stop'
 $names=@(
  'Test-V16TicketRecovery.ps1','Test-V16OwnerRemoteState.ps1',
@@ -48,10 +49,10 @@ $names=@(
  'Test-V16OwnerIdentityHeader.ps1','Test-V16BannerUptimeContract.ps1',
  'Test-V16FullOriginalStartupHeader.ps1','Test-V160Wordmark.ps1',
  'Test-V16IdleHostHandoff.ps1',
- 'Test-RemoteCharacterization.ps1','Test-RemoteLineClassifier.ps1',
- 'Test-ProcessOwnershipCharacterization.ps1','Test-WindowLifecycleCharacterization.ps1',
- 'Test-UiLifecycle.ps1','Test-UpdateNoticeClick.ps1',
- 'Test-UpdateNoticeVersionRefresh.ps1','Test-NpxRecovery.ps1')
+ # PROG-003/004/005A characterization and prototype chains are historical;
+ # retained standalone pending unique-case transfer, not current release evidence.
+ 'Test-V16OwnerWireContract.ps1',
+ 'Test-UpdateNoticeClick.ps1','Test-UpdateNoticeVersionRefresh.ps1')
 $exe=Join-Path $env:WINDIR 'System32\WindowsPowerShell\v1.0\powershell.exe'
 $pass=0;$fail=0
 foreach($name in $names){
