@@ -1,4 +1,4 @@
-﻿# Full pinned Remote 0.2.52 startup header / 1.5.18 color renderer contract.
+﻿# Current startup header privacy, formatting and semantic rendering contract.
 # No real Remote, Host, or GUI is started. Private test data are synthetic.
 $ErrorActionPreference='Stop'
 $root=Split-Path -Parent $PSScriptRoot
@@ -7,7 +7,6 @@ $files=@('RdcOwnerWire.cs','RdcOwnerProcess.cs','RdcOwnerTicketStore.cs','RdcOwn
 Add-Type -Path $files -ReferencedAssemblies @('System.Core.dll','System.Web.Extensions.dll','System.Security.dll','System.Windows.Forms.dll','System.Drawing.dll','System.Management.dll','System.dll')
 $parser=([RdcOwnerRuntime]).GetMethod('TrySafeStartupLine',[Reflection.BindingFlags]'Static,NonPublic')
 $gui=Get-Content (Join-Path $src 'rc1-owner-gui.ps1') -Raw -Encoding UTF8
-$old=Get-Content (Join-Path $env:LOCALAPPDATA 'RemoteDesktopCommanderLauncher\remote-window.ps1') -Raw -Encoding UTF8
 $new=Get-Content (Join-Path $src 'remote-window.ps1') -Raw -Encoding UTF8
 $runtime=Get-Content (Join-Path $src 'RdcOwnerRuntime.cs') -Raw -Encoding UTF8
 $pass=0;$fail=0
@@ -17,7 +16,7 @@ function Check([bool]$ok,[string]$title){
 function SafeLine([string]$line,[bool]$allowed,[string]$suffix){
  $args=[object[]]@($line,'')
  $ok=[bool]$parser.Invoke($null,$args)
- Check ($ok -eq $allowed -and (-not $allowed -or [string]$args[1] -match [regex]::Escape($suffix))) ('header '+$(if($allowed){'kept '}else{'excluded '})+$suffix)
+ Check ($ok -eq $allowed -and $(if($allowed){[string]$args[1] -match [regex]::Escape($suffix) -and [string]$args[1] -notmatch 'Private\\|private\.invalid|api-token=|hidden'}else{[string]::IsNullOrEmpty([string]$args[1])})) ('header '+$(if($allowed){'kept '}else{'excluded '})+$suffix)
 }
 Check ($null -ne $parser) 'static source header allowlist exists'
 if($parser){
@@ -132,23 +131,48 @@ Check ($new.Contains("if (c >= '\u2500' && c <= '\u259F')") -and
  $new.Contains('ApplyExactLineSpacing(start,eol-start,1.0f);')) 'Only box-drawing paragraphs receive additional RC1 compaction'
 Check ($new.Contains("Color-LogToken "+'$headerLog '+"'🔌' "+'$statusGreen') -and
  $new.Contains('Color-HeaderSemantics $headerLog $headerLog.TextLength')) 'Connection green semantic color unchanged; only spacing changed'
-# Ensure the specific original classic style pipeline has not been replaced.
-Check ($old.Contains('function Color-HeaderSemantics') -and $new.Contains('function Color-HeaderSemantics')) 'Full 1.5.18 header coloring function available'
-# Compare only the actual function body. A new neighboring helper must not
-# invalidate this legacy-provenance check without changing the colorizer.
-$oldTokens=$null;$oldErrors=$null;$newTokens=$null;$newErrors=$null
-$oldAst=[Management.Automation.Language.Parser]::ParseInput($old,[ref]$oldTokens,[ref]$oldErrors)
-$newAst=[Management.Automation.Language.Parser]::ParseInput($new,[ref]$newTokens,[ref]$newErrors)
-$findColorizer={param($node)
- $node -is [Management.Automation.Language.FunctionDefinitionAst] -and
- $node.Name -ceq 'Color-HeaderSemantics'
+# Exercise current production colorizer, not an installed historical client.
+Add-Type -AssemblyName System.Drawing,System.Windows.Forms
+$from=$new.IndexOf('public class RdcLogBox : RichTextBox {',[StringComparison]::Ordinal)
+$to=$new.IndexOf('public class RdcScrollCorner : Control {',[StringComparison]::Ordinal)
+if($from -lt 0 -or $to -le $from){throw 'CURRENT_RICHEDIT_BOUNDARY'}
+$cs='using System; using System.Drawing; using System.Windows.Forms; using System.Runtime.InteropServices; using System.IO; using System.Text;'+[Environment]::NewLine+$new.Substring($from,$to-$from)
+Add-Type -TypeDefinition $cs -ReferencedAssemblies @('System.dll','System.Drawing.dll','System.Windows.Forms.dll')
+$t=$null;$e=$null;$ast=[Management.Automation.Language.Parser]::ParseInput($new,[ref]$t,[ref]$e)
+Check ($e.Count -eq 0) 'current renderer parses'
+foreach($name in @('Color-LogRegex','Color-HeaderSemantics')){
+ $def=$ast.Find({param($n)$n -is [Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -ceq $name},$true)
+ if(!$def){throw ('MISSING_CURRENT_FUNCTION '+$name)}
+ . ([scriptblock]::Create($def.Extent.Text))
 }
-$oldColorNode=$oldAst.Find($findColorizer,$true)
-$newColorNode=$newAst.Find($findColorizer,$true)
-$oldColors=if($oldColorNode){($oldColorNode.Extent.Text -replace "`r`n","`n").Trim()}else{''}
-$newColors=if($newColorNode){($newColorNode.Extent.Text -replace "`r`n","`n").Trim()}else{''}
-Check ($oldErrors.Count -eq 0 -and $newErrors.Count -eq 0 -and
- $oldColors.Length -gt 300 -and $newColors -ceq $oldColors) 'Original 1.5.18 semantic coloring rules identical'
+# Distinct synthetic colors are injection values; not the product palette.
+$stateOnline=[Drawing.Color]::Green;$stateOffline=[Drawing.Color]::Red
+$commandAccent=[Drawing.Color]::Blue;$headerValue=[Drawing.Color]::Purple
+$neutral=[Drawing.Color]::Gainsboro
+$box=New-Object RdcLogBox
+try{
+ $box.Size=[Drawing.Size]::new(800,300);[void]$box.Handle
+ $sample=@('Status: Online','Status: Offline','Help: sample command','Log out: sample logout','- User: test@example.invalid','- Device ID: 12345678-1234-1234-1234-123456789abc','- Device Name: Fixture','Device: Fixture2','ordinary text')
+ $prefix=$sample -join [char]10
+ $box.Text=$prefix+[char]10+'Online'
+ $original=$box.Text
+ $box.SelectAll();$box.SelectionColor=$neutral
+ Color-HeaderSemantics $box $prefix.Length
+ $cases=@(
+  @('Online',$stateOnline),@('Offline',$stateOffline),
+  @('sample command',$commandAccent),@('sample logout',$commandAccent),
+  @('test@example.invalid',$headerValue),@('12345678-1234-1234-1234-123456789abc',$headerValue),
+  @('Fixture',$headerValue),@('Fixture2',$headerValue),@('ordinary text',$neutral)
+ )
+ foreach($case in $cases){
+  $text=[string]$case[0];$idx=$original.IndexOf($text,[StringComparison]::Ordinal)
+  if($idx -lt 0){throw 'COLOR_FIXTURE_MISSING'}
+  $box.Select($idx,$text.Length)
+  Check ($box.SelectionColor.ToArgb() -eq ([Drawing.Color]$case[1]).ToArgb()) ('semantic selection '+$text)
+ }
+ $box.Select($original.LastIndexOf('Online',[StringComparison]::Ordinal),6)
+ Check ($box.SelectionColor.ToArgb() -eq $neutral.ToArgb() -and $box.Text -ceq $original) 'colorization preserves text and cannot extend beyond header limit'
+}finally{$box.Dispose()}
 Write-Output ('FULL_ORIGINAL_HEADER_PASS='+$pass+' FAIL='+$fail)
 if($fail){exit 1}
 exit 0
