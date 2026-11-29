@@ -1,8 +1,11 @@
-# NEXT-R09: reviewed Fast and Full source/isolated-fixture profiles.
-# Release is deliberately fail-closed until exact artifact and OS gates are qualified.
+# NEXT-R09: Fast, Full and automatic public Release artifact checks.
+# Release never authorizes publication; deferred acceptance gates remain explicit.
 [CmdletBinding()]
 param([ValidateSet('Fast','Full','Release')][string]$Profile='Fast',
-      [ValidateRange(1,90)][int]$MaxSuiteSeconds=90)
+      [ValidateRange(1,90)][int]$MaxSuiteSeconds=90,
+      [string]$Package='', [string]$Portable='', [string]$ExpectedVersion='',
+      [string]$ExpectedSetupSha256='', [string]$ExpectedPortableSha256='',
+      [string]$ExpectedSourceHead='')
 $ErrorActionPreference='Stop'
 $root=Split-Path -Parent $PSScriptRoot
 $tests=Join-Path $root 'Tests'
@@ -79,7 +82,54 @@ $fullPlan=@($fastPlan)+@(
     @{Name='Test-V16LegacyReleaseBuilderGate.ps1';Marker='RDC_LEGACY_RELEASE_BUILDER_GATE';Group='ReleaseSource';Timeout=30},
     @{Name='Test-V16FreshIntentRecovery.ps1';Marker='RDC_FRESH_INTENT_RECOVERY';Group='ReleaseSource';Timeout=30}
 )
-$plan=if($Profile -eq 'Full'){$fullPlan}else{$fastPlan}
+$releasePlan=@($fullPlan)+@(
+    @{Name='Test-V16PublicArtifactIntegrity.ps1';Marker='RDC_PUBLIC_ARTIFACT_INTEGRITY';Group='Artifact';Timeout=60;Arguments='Artifact'},
+    @{Name='Test-V16QualificationPackage.ps1';Marker='RDC_V16_QUALIFICATION';Group='Artifact';Timeout=60;Arguments='Public'},
+    @{Name='Test-V16FullHostUpdate.ps1';Marker='RDC_FULL_HOST_UPDATE';Group='Artifact';Timeout=60;Arguments='Artifact'},
+    @{Name='Test-V16ReviewR2006.ps1';Marker='RDC_R2_006';Group='Artifact';Timeout=60;Arguments='Artifact'},
+    @{Name='Test-V16AppIconV04.ps1';Marker='RC1_APP_ICON_V04';Group='Artifact';Timeout=60;Arguments='Icon'}
+)
+$plan=switch($Profile){'Full'{$fullPlan} 'Release'{$releasePlan} default{$fastPlan}}
+$artifactArgs='';$iconArgs='';$admissionReason='';$artifactIdentity=$null
+# No arbitrary command-line arguments from the caller. All paths are explicit
+# local absolute paths and must not contain quoting/control characters.
+function LocalArtifactPath([string]$value){
+ if($value -cnotmatch '\A[A-Za-z]:\\' -or $value -match '["\x00-\x1f]'){throw 'RELEASE_PATH_ARGUMENT'}
+ $p=[IO.Path]::GetFullPath($value).TrimEnd('\')
+ if($p.Length -le 3){throw 'RELEASE_PATH_ARGUMENT'}
+ return $p
+}
+function QuoteArtifactArgument([string]$value){
+ if($value -match '["\x00-\x1f]' -or $value.EndsWith('\')){throw 'RELEASE_QUOTE_ARGUMENT'}
+ return '"'+$value+'"'
+}
+if($Profile -eq 'Release'){
+ if(!$Package -or !$Portable -or !$ExpectedVersion -or !$ExpectedSetupSha256 -or !$ExpectedPortableSha256 -or !$ExpectedSourceHead){
+  $admissionReason='RELEASE_INPUTS_REQUIRED'
+ }elseif($ExpectedSourceHead -cnotmatch '\A[a-fA-F0-9]{40}\z' -or $ExpectedVersion -cnotmatch '\A(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\z' -or
+    $ExpectedSetupSha256 -cnotmatch '\A[a-fA-F0-9]{64}\z' -or $ExpectedPortableSha256 -cnotmatch '\A[a-fA-F0-9]{64}\z'){
+  $admissionReason='RELEASE_INPUTS_INVALID'
+ }elseif($head -eq 'UNKNOWN' -or $head -cne $ExpectedSourceHead.ToLowerInvariant()){
+  $admissionReason='RELEASE_SOURCE_HEAD_MISMATCH'
+ }elseif($dirty){
+  $admissionReason='RELEASE_REQUIRES_CLEAN_TREE'
+ }else{
+  try{
+   if([version]$ExpectedVersion -lt [version]'1.6.0'){throw 'RELEASE_VERSION_ARGUMENT'}
+   $Package=LocalArtifactPath $Package;$Portable=LocalArtifactPath $Portable
+   if([IO.Path]::GetFileName($Package) -cne 'package' -or
+      [IO.Path]::GetFileName($Portable) -cne ('RDC.Relay.v'+$ExpectedVersion+'.Portable.zip') -or
+      [IO.Path]::GetDirectoryName($Package) -ine [IO.Path]::GetDirectoryName($Portable)){throw 'RELEASE_STAGE_LAYOUT'}
+   $setup=Join-Path $Package ('RDC.Relay.Setup.v'+$ExpectedVersion+'.exe')
+   $launcher=Join-Path $Package 'RDC Relay.exe'
+   if(![IO.Directory]::Exists($Package) -or ![IO.File]::Exists($setup) -or ![IO.File]::Exists($Portable)){throw 'RELEASE_ARTIFACTS_MISSING'}
+   $artifactArgs=' -Package '+(QuoteArtifactArgument $Package)+' -Portable '+(QuoteArtifactArgument $Portable)+' -ExpectedVersion '+$ExpectedVersion+
+    ' -ExpectedSetupSha256 '+$ExpectedSetupSha256.ToUpperInvariant()+' -ExpectedPortableSha256 '+$ExpectedPortableSha256.ToUpperInvariant()
+   $iconArgs=' -SetupPath '+(QuoteArtifactArgument $setup)+' -LauncherPath '+(QuoteArtifactArgument $launcher)
+   $artifactIdentity=[pscustomobject]@{ExpectedSourceHead=$ExpectedSourceHead.ToLowerInvariant();Version=$ExpectedVersion;SetupSha256=$ExpectedSetupSha256.ToUpperInvariant();PortableSha256=$ExpectedPortableSha256.ToUpperInvariant()}
+  }catch{$admissionReason='RELEASE_ARTIFACT_INPUT_REFUSED'}
+ }
+}
 $deferred=@(
  'ExactPublicSetupAndPortable',
  'CompiledInstallerMaintenanceAndRollback',
@@ -105,8 +155,9 @@ function Add-Result($name,$status,$reason,$exitCode,$seconds,$checks){
     })
 }
 $halt=$false
-if($Profile -eq 'Release'){
-    Add-Result $Profile 'NOT CHECKED' 'PROFILE_NOT_QUALIFIED' $null 0 $null
+if($Profile -eq 'Release' -and $admissionReason){
+    Add-Result 'ReleaseAdmission' 'NOT CHECKED' $admissionReason $null 0 $null
+    foreach($suite in $plan){Add-Result $suite.Name 'NOT CHECKED' 'RELEASE_ADMISSION_BLOCKED' $null 0 $null}
 } elseif($head -eq 'UNKNOWN'){
     Add-Result 'SourceIdentity' 'NOT CHECKED' 'GIT_IDENTITY_UNAVAILABLE' $null 0 $null
 } else {
@@ -114,6 +165,9 @@ if($Profile -eq 'Release'){
     foreach($suite in $plan){
         $name=$suite.Name
         if($halt){Add-Result $name 'NOT CHECKED' 'PREVIOUS_RUN_UNRESOLVED' $null 0 $null;continue}
+        if($suite.Group -eq 'Artifact' -and @($results|Where-Object Status -ne 'PASS').Count){
+            Add-Result $name 'NOT CHECKED' 'PRIOR_REQUIRED_GATE_NOT_PASSED' $null 0 $null;continue
+        }
         $file=Join-Path $tests $name
         if(-not [IO.File]::Exists($file)){
             Add-Result $name 'NOT CHECKED' 'MISSING_TEST' $null 0 $null;continue
@@ -128,6 +182,11 @@ if($Profile -eq 'Release'){
             $psi=New-Object Diagnostics.ProcessStartInfo
             $psi.FileName=$exe
             $psi.Arguments='-NoProfile -NonInteractive -File "'+$file+'"'
+            switch($suite.Arguments){
+                'Artifact'{$psi.Arguments+=$artifactArgs}
+                'Public'{$psi.Arguments+=$artifactArgs+' -PublicPreflight'}
+                'Icon'{$psi.Arguments+=$iconArgs}
+            }
             $psi.WorkingDirectory=$tests
             $psi.UseShellExecute=$false;$psi.CreateNoWindow=$true
             $psi.RedirectStandardOutput=$true;$psi.RedirectStandardError=$true
@@ -202,13 +261,38 @@ if($Profile -eq 'Release'){
         }
     }
 }
+# Release evidence must not be attributed to a changed checkout.
+if($Profile -eq 'Release' -and !$admissionReason){
+    try{
+        $afterHead=(& git -C $root rev-parse HEAD).Trim()
+        if($LASTEXITCODE -ne 0 -or $afterHead -cne $head){throw 'SOURCE_CHANGED'}
+        $afterChanges=@(& git -C $root status --porcelain --untracked-files=normal)
+        if($LASTEXITCODE -ne 0 -or $afterChanges.Count){throw 'SOURCE_CHANGED'}
+    }catch{Add-Result 'ReleaseSourceIdentity' 'NOT CHECKED' 'RELEASE_SOURCE_CHANGED' $null 0 $null}
+}
 $passed=@($results|Where-Object Status -eq 'PASS').Count
 $failed=@($results|Where-Object Status -eq 'FAIL').Count
 $unchecked=@($results|Where-Object Status -eq 'NOT CHECKED').Count
 $overall=if($failed){'FAIL'}elseif($unchecked -or $passed -ne $plan.Count){'NOT CHECKED'}else{'PASS'}
+$automaticOverall=$overall
+# A successful automated Release run is still NOT CHECKED as an overall
+# release until independent OS/manual acceptance exists. No bypass switch.
+if($Profile -eq 'Release'){
+    if($overall -eq 'PASS'){$overall='NOT CHECKED'}
+    $deferred=@(
+      'CompiledMaintenancePairAndBoundedLoopback',
+      'InstalledMaintenanceAndRollback',
+      'IsolatedOSProcessIPCRegistryAndStartup',
+      'InteractiveDesktopModalFocusAndTray',
+      'PhysicalGPUAndMixedMonitorDPI',
+      'RealRemoteTransportSleepResumeAndReboot',
+      'IndependentReviewAndOwnerReleaseAcceptance'
+    )
+}
 $summary=[pscustomobject]@{
-    Schema=2;RunId=$runId;Profile=$Profile;Head=$head;Dirty=$dirty
-    Scope='SOURCE_AND_ISOLATED_FIXTURES';PlannedSuites=$plan.Count
+    Schema=3;RunId=$runId;Profile=$Profile;Head=$head;Dirty=$dirty
+    Scope=$(if($Profile -eq 'Release'){'SOURCE_AND_EXACT_PUBLIC_ARTIFACTS'}else{'SOURCE_AND_ISOLATED_FIXTURES'});PlannedSuites=$plan.Count
+    AutomaticOverall=$automaticOverall;ArtifactIdentity=$artifactIdentity
     DeferredReleaseGates=@($deferred|ForEach-Object{[pscustomobject]@{Gate=$_;Status='NOT CHECKED'}})
     RunnerSha256=(Get-FileHash -LiteralPath $PSCommandPath -Algorithm SHA256).Hash
     MaxSuiteSeconds=$MaxSuiteSeconds
