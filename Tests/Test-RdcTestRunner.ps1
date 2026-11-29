@@ -43,8 +43,14 @@ function Run-Case([string]$label,[string]$expected,[int]$exitCode,[string]$reaso
     }
     Write-Output ('PASS '+$label)
 }
+$oldTemp=$env:TEMP;$oldTmp=$env:TMP
+$completed=$false
 try{
+ $isolatedTemp=Join-Path $fixture 'isolated-temp'
+ [void][IO.Directory]::CreateDirectory($isolatedTemp)
+ $env:TEMP=$isolatedTemp;$env:TMP=$isolatedTemp
     Copy-Item -LiteralPath $runner -Destination (Join-Path $scripts 'Invoke-RdcTests.ps1')
+    Copy-Item -LiteralPath (Join-Path $root 'Scripts\rc1-test-log-retention.ps1') -Destination $scripts
     & git -C $fixture init --quiet
     if($LASTEXITCODE -ne 0){throw 'FIXTURE_INIT'}
     & git -C $fixture -c user.name=RdcFixture -c user.email=fixture@example.invalid -c commit.gpgsign=false commit --quiet --allow-empty -m fixture
@@ -107,8 +113,10 @@ try{
     Set-Fixture "[Console]::Error.Write(('x'*2200000)); exit 0"
     Run-Case 'stderr hard cap' 'NOT CHECKED' 2 'OUTPUT_LIMIT_PID_*'
     Start-Sleep -Seconds 1
+    $completed=$true
     Write-Output ('RDC_TEST_RUNNER_SELFTEST_PASS='+$pass+' FAIL=0')
 }finally{
-    # Only the GUID-named fixture created above. Reports remain local.
-    if([IO.Directory]::Exists($fixture)){Remove-Item -LiteralPath $fixture -Recurse -Force}
+ $env:TEMP=$oldTemp;$env:TMP=$oldTmp
+    # On success remove only this GUID-named fixture and its synthetic reports.
+    if($completed -and [IO.Directory]::Exists($fixture)){Remove-Item -LiteralPath $fixture -Recurse -Force}
 }
