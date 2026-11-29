@@ -7559,7 +7559,7 @@ function Get-RdcOwnerWindowsVersion {
     }catch{return ''}
 }
 function New-RdcOwnerDiagnosticSnapshot($remote,[string]$mode,[DateTime]$received,[string]$startupHeader='',[bool]$accountEvidence=$false) {
-    $out=@{Received=$received;Mode='Unknown';State='Unknown';Alive='unknown';Transport='unknown';Activity='unknown';Pid=0;RemoteVersion='';Quiet=$false;AccountEvidence=$false;AuthFailure=''}
+    $out=@{Received=$received;Mode='Unknown';State='Unknown';Alive='unknown';Transport='unknown';Activity='unknown';Pid=0;RemoteVersion='';Quiet=$false;AccountEvidence=$false;AuthFailure='';SessionRenewed=$false}
     if($mode -cnotin @('MANAGED_OWNER_RC1','OBSERVED_READ_ONLY_RC1','FAKE_ONLY_RC1') -or !$remote){return $out}
     $out.Mode=$mode
     if($mode -ceq 'FAKE_ONLY_RC1'){return $out}
@@ -7574,6 +7574,7 @@ function New-RdcOwnerDiagnosticSnapshot($remote,[string]$mode,[DateTime]$receive
     }
     if($mode -ceq 'MANAGED_OWNER_RC1' -and $out.State -ceq 'Fault' -and $remote.status -is [string] -and $remote.status -cin @('Remote session expired','Remote authorization timed out')){$out.AuthFailure=$remote.status}
     if($out.Alive -ceq 'observed_alive'){
+        $out.SessionRenewed=$mode -ceq 'MANAGED_OWNER_RC1' -and $remote.ownership -ceq 'Owned' -and $remote.authState -ceq 'MANAGED_RENEWED' -and $out.State -cne 'AuthPending' -and !$out.AuthFailure
         $out.Quiet=$mode -ceq 'MANAGED_OWNER_RC1' -and $out.State -ceq 'Reconnecting' -and $remote.status -ceq 'Remote channel unconfirmed; awaiting new connectivity evidence' -and $remote.ownership -ceq 'Owned'
         $out.AccountEvidence=$mode -ceq 'MANAGED_OWNER_RC1' -and $accountEvidence -and ($out.State -ceq 'Ready' -or $out.Quiet)
         if(($remote.processPid -is [int] -or $remote.processPid -is [long]) -and $remote.processPid -gt 0 -and $remote.processPid -le [int]::MaxValue){$out.Pid=[int]$remote.processPid}
@@ -7616,6 +7617,9 @@ function Get-RdcOwnerDiagnosticReport($snapshot,[string]$version,[string]$window
         # Same display-only quiet lease rule as the main window and tray.
         $values.State=Get-RdcOwnerDialogText 'diagnostic.value.Ready' 'Подключён'
         if($snapshot.AccountEvidence -eq $true){$auth=Get-RdcOwnerDialogText 'diagnostic.value.authorized' 'Подтверждена';$authTone='good'}
+    }
+    if($snapshot.SessionRenewed -eq $true -and $snapshot.Mode -ceq 'MANAGED_OWNER_RC1' -and $snapshot.Alive -ceq 'observed_alive' -and $snapshot.State -cne 'AuthPending' -and !$snapshot.AuthFailure){
+        $auth=Get-RdcOwnerDialogText 'diagnostic.value.sessionRenewed' 'Сессия обновлена';$authTone='good'
     }
     if($snapshot.Mode -ceq 'MANAGED_OWNER_RC1' -and $snapshot.State -ceq 'Fault'){
         switch -CaseSensitive ($snapshot.AuthFailure){

@@ -1175,6 +1175,7 @@ public sealed class RdcOwnerRuntime : IDisposable {
  // A terminal upstream authentication failure holds this owned generation.
  // Only an explicit stop or a successfully launched replacement clears it.
  string managedAuthFailure="";
+ DateTime managedSessionRenewedUtc=DateTime.MinValue;
  string[] managedPrerequisiteObservations;
  string[] managedAttemptSummary;
  string managedCompletionKind="unknown";
@@ -2095,7 +2096,7 @@ void RefreshTrayMenu(){
    if(WindowsEnding)throw new InvalidOperationException("RC1_WINDOWS_ENDING");
    child.StartCaptured(npx,"--yes @wonderwhy-er/desktop-commander@latest remote",sourceRoot);
    managedProcess=child;managedLogSessions=sessions;
-   managedAuthFailure="";
+   managedAuthFailure="";managedSessionRenewedUtc=DateTime.MinValue;
    managedLogPump=new RdcOwnerLogPump(child.ReadCaptured,sink);
    sink=null;sessions=null;
    managedSessionAccepted=false;managedLogFaultReported=false;managedLogFinishFaultReported=false;managedParserFault=false;
@@ -2289,7 +2290,7 @@ void RefreshTrayMenu(){
    throw new InvalidOperationException("RC1_NO_MANAGED_REMOTE");
   if(!managedProcess.StopOwnedOnly(10000))
    throw new InvalidOperationException("RC1_OWNED_REMOTE_SURVIVORS");
-  autoStartPending=false;managedAuthFailure="";
+  autoStartPending=false;managedAuthFailure="";managedSessionRenewedUtc=DateTime.MinValue;
   managedAccount="";managedDeviceName="";managedDeviceId="";managedBornUtcTicks=0;
   managedBannerArt.Clear();managedBannerScanned=0;
    managedStartupHeader.Clear();managedStartupComplete=false;managedStartupScanned=0;
@@ -2482,6 +2483,12 @@ void RefreshTrayMenu(){
      String.Equals(statusLine.TrimEnd(),"- ❌ Device startup failed: Authorization timeout - user did not authorize within the time limit",StringComparison.OrdinalIgnoreCase)){
    next="Fault";return "Remote authorization timed out";
   }
+  // Exact upstream restoration/refresh observations are authentication
+  // evidence only. They never grant transport Ready or quota consent.
+  if(String.Equals(statusLine.TrimEnd(),"- ✅ Remote session restored after a transient sign-out",StringComparison.Ordinal))
+   return "Remote session restored";
+  if(String.Equals(statusLine.TrimEnd(),"[DEBUG] Manual token refresh ok",StringComparison.Ordinal))
+   return "Remote token refresh succeeded";
   // Negative evidence must be consumed immediately, even while the private
   // Job is still alive. These signatures match the proven legacy classifier.
   if(HasRemoteStatus(statusLine,"Failed to update device status:")||
@@ -2556,7 +2563,7 @@ void RefreshTrayMenu(){
  }
  void RememberManagedAuthFailure(string marker){
   if(!IsTerminalManagedAuth(marker)||!String.IsNullOrEmpty(managedAuthFailure))return;
-  managedAuthFailure=marker;autoStartPending=false;
+  managedAuthFailure=marker;autoStartPending=false;managedSessionRenewedUtc=DateTime.MinValue;
   managedReadyEvidenceUtc=DateTime.MinValue;managedQuotaIdleAccount="";
   ClearManagedDeliveryRecovery();
  }
@@ -2656,6 +2663,7 @@ void RefreshTrayMenu(){
   if(accountLogoutProcess!=null||accountSwitchFaultLatched)return;
   if(!managedMode||managedProcess==null||!managedProcess.HasStarted)return;
   if(!managedProcess.Running){
+   managedSessionRenewedUtc=DateTime.MinValue;
    managedReadyEvidenceUtc=DateTime.MinValue;
    ClearManagedDeliveryRecovery();managedQuotaIdleAccount="";managedStatusWriteDebugFingerprint="";
    if(managedLogSessions!=null){
@@ -2736,6 +2744,7 @@ void RefreshTrayMenu(){
   }
  }
  void FaultManagedCapture(){
+  managedSessionRenewedUtc=DateTime.MinValue;
   ClearManagedDeliveryRecovery();managedQuotaIdleAccount="";managedStatusWriteDebugFingerprint="";
   if(managedState=="Ready")MarkManagedReadinessUnconfirmed("Remote log stream unconfirmed",true);
   else if(managedState!="Fault"||managedDetail=="Remote status update failed"){
@@ -2784,6 +2793,12 @@ void RefreshTrayMenu(){
      if(marker.StartsWith("Remote tool ",StringComparison.Ordinal))
       marker=toolJournal.Format(cleanLine,marker);
      if(marker=="")continue;
+     if(marker=="Remote session restored"||marker=="Remote token refresh succeeded"){
+      if(!String.IsNullOrEmpty(managedAuthFailure)||managedState=="AuthPending")continue;
+      // Upstream reports refresh success, not a new session/device identity
+      // or transport proof. Keep the fixed observation in the journal.
+      managedSessionRenewedUtc=DateTime.UtcNow;
+     }
      // Do not publish a misleading "connected" event after terminal session
      // loss. Keep the historical tool/error markers, but not false recovery.
      if(!String.IsNullOrEmpty(managedAuthFailure)&&(next=="Ready"||next=="AuthPending"||next=="Reconnecting"))continue;
@@ -2810,7 +2825,7 @@ void RefreshTrayMenu(){
        try{managedLogSessions.Accept();managedSessionAccepted=true;}
        catch(Exception error){if(!managedLogFaultReported){managedLogFaultReported=true;Append("remote","log session acceptance failed: "+error.GetType().Name);}}
       }
-      if(next=="AuthPending")managedAuthPendingObserved=true;
+      if(next=="AuthPending"){managedAuthPendingObserved=true;managedSessionRenewedUtc=DateTime.MinValue;}
       managedReadyEvidenceUtc=next=="Ready"?DateTime.UtcNow:DateTime.MinValue;
       managedState=next;
       managedDetail=marker;
@@ -2878,8 +2893,18 @@ void RefreshTrayMenu(){
    Append("host","observer-only test detach requested");
   }
  }
+ bool HasRecentManagedRenewal(DateTime now){
+  return managedMode&&!observedMode&&managedProcess!=null&&managedProcess.Running&&!managedProcess.StopRequested&&
+   !WindowsEnding&&accountLogoutProcess==null&&!accountSwitchFaultLatched&&
+   String.IsNullOrEmpty(managedAuthFailure)&&managedState!="AuthPending"&&!managedParserFault&&
+   (managedLogPump==null||(!managedLogPump.ParserFault&&!managedLogPump.ReadFault&&!managedLogPump.Complete))&&
+   !ManagedReadyEvidenceExpired(now,managedSessionRenewedUtc);
+ }
  Dictionary<string,object> Snapshot(){
   var observed=remoteSupervisor.Snapshot();
+  // Short-lived authentication observation independent of channel state.
+  // Do not use this display-only evidence for capability/quota decisions.
+  if(HasRecentManagedRenewal(DateTime.UtcNow))observed["authState"]="MANAGED_RENEWED";
   return new Dictionary<string,object>{
    {"hostPid",hostPid},{"hostGeneration",generation},{"hostTicks",hostBorn},
    {"remoteMode",observedMode?"OBSERVED_READ_ONLY_RC1":managedMode?"MANAGED_OWNER_RC1":"FAKE_ONLY_RC1"},{"remoteId",remoteSupervisor.SessionId},

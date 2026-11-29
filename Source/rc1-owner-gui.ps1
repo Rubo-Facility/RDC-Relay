@@ -86,6 +86,8 @@ function Format-Rc1JournalLine([long]$number,[string]$message) {
   'Remote tool failed' {return $gutter+'❌ '+(Get-Rc1JournalUiText 'journal.tool.operation' 'Операция')+' → '+$unknown}
   'Remote connected' {return $gutter+(Get-Rc1JournalUiText 'journal.event.remoteConnected' '🔌 Remote → подключён')}
   'Authentication pending' {return $gutter+(Get-Rc1JournalUiText 'journal.event.authenticationPending' '⏳ Авторизация → ожидание')}
+  'Remote session restored' {return $gutter+(Get-Rc1JournalUiText 'journal.event.sessionRestored' '✅ Сессия Remote восстановлена')}
+  'Remote token refresh succeeded' {return $gutter+(Get-Rc1JournalUiText 'journal.event.tokenRefreshed' '✅ Сессия Remote обновлена')}
   'Remote session expired' {return $gutter+(Get-Rc1JournalUiText 'journal.event.sessionExpired' '❌ Сессия Remote истекла; требуется переподключение')}
   'Remote authorization timed out' {return $gutter+(Get-Rc1JournalUiText 'journal.event.authorizationTimeout' '❌ Время авторизации Remote истекло')}
   'Remote status update failed' {return $gutter+(Get-Rc1JournalUiText 'journal.event.statusUpdateFailed' 'Remote status update failed')}
