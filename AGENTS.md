@@ -1,11 +1,12 @@
 # RDC Relay — AI agent entrypoint (development only)
 
-> Methodology: [AI DevBook](https://github.com/1rubass1/AI-DevBook), read-only external `main` (dynamic branch). Verified at commit `5d479bffc663f17aae7f721c89d5f47de8a7ffe6` on 2026-11-13, entry `00_START_HERE.md`, version `0.7-draft`. This is a verified reading checkpoint, **not a permanent pin**; other existing chats are **not automatically updated**.
+> Methodology: [AI DevBook](https://github.com/Rubo-Facility/AI-DevBook), read-only external `main` (dynamic branch). Verified at commit `25f0b1fc79a4293fe7377ac2026c8a1b008be74b` on 2026-11-29, entry `00_START_HERE.md`, version `0.7-draft`. This is a verified reading checkpoint, **not a permanent pin**; other existing chats are **not automatically updated**.
 
-**Working entry:** open and actually read [`00_START_HERE.md`](https://github.com/1rubass1/AI-DevBook/blob/main/00_START_HERE.md) from the available canonical source before a new AI DevBook work cycle. A filename or this bootstrap is not a substitute for its content.
+**Working entry:** open and actually read [`00_START_HERE.md`](https://github.com/Rubo-Facility/AI-DevBook/blob/main/00_START_HERE.md) from the available canonical source before a new AI DevBook work cycle. A filename or this bootstrap is not a substitute for its content.
 
 - For a new working chat **without** a user-assigned role, follow the entrypoint's current role selection; do not infer a role. If the user already assigned a role, preserve it. Role applies to the **chat**, not the whole project.
 - Read `CORE/ROLE_COORDINATION.md`, **only** the assigned `ROLES/<ROLE>.md`, and relevant `CORE/` or `WORKFLOWS/` modules. Current software profile is a navigation aid, not a grant of rights. Do not load `ZZ_PLAYBOOK_DEV/` for RDC Relay work.
+- At first role initialization, use the mandatory five-row initialization card from the current `CORE/ROLE_COORDINATION.md` (project, registration, DevBook, working PC, working branch); report only verified statuses and use the confirmed chat title. Existing registered chats do not need re-registration or a repeated card during normal work.
 - Verify the existing [chat registry](COORDINATION/CHAT_REGISTRY.md) before claiming any chat number. Use the established legacy project layout, **not** a parallel `AI Work/` tree without a separate migration approval.
 - An Architect may choose roles, execution mode, available model and reasoning effort for a delegated scope; do not run a separate executor without the owner's already-approved scope, tool access and budget. New long-lived specialist chats are opened by the user.
 - Store durable decisions and progress in this RDC Relay repository, never in AI DevBook. Updating these project files does not confirm any other chat has re-read its applicable instructions; re-read at its next safe task boundary.

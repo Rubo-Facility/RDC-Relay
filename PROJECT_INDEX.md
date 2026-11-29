@@ -1,10 +1,10 @@
 # RDC Relay — project index (development)
 
-**Repository:** https://github.com/1rubass1/RDC-Relay
+**Repository:** https://github.com/Rubo-Facility/RDC-Relay
 
 **Current release:** [1.6.0](https://github.com/1rubass1/RDC-Relay/releases/tag/v1.6.0); [1.5.18](https://github.com/1rubass1/RDC-Relay/releases/tag/v1.5.18) remains the legacy anchor.
 
-**Methodology:** external read-only [AI DevBook](https://github.com/1rubass1/AI-DevBook), dynamic main. See [AGENTS.md](AGENTS.md) for the current reading checkpoint and task boundaries.
+**Methodology:** external read-only [AI DevBook](https://github.com/Rubo-Facility/AI-DevBook), dynamic branch `main`; verified reading checkpoint `25f0b1fc79a4293fe7377ac2026c8a1b008be74b` (0.7-draft, 2026-11-29, owner-authorized refresh). Previous project checkpoint: `5d479bffc663f17aae7f721c89d5f47de8a7ffe6` (2026-11-13). No project-local copy or methodology-file modifications. See [AGENTS.md](AGENTS.md) for entry and boundaries; see [PROJECT_CONTEXT.md](PROJECT_CONTEXT.md) for the session transition. This SHA is a checkpoint, not a permanent pin or evidence of every chat's reading.
 
 ## Start here
 - [Current context](PROJECT_CONTEXT.md)
