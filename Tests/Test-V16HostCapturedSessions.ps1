@@ -128,6 +128,25 @@ try{
  [void]$advance.Invoke($runtime,[object[]]@([long]($clock+1000),$launch))
  Check ($script:recoveryLaunches -eq 5 -and $state.Snapshot()['status'] -ceq 'Automatic recovery exhausted; start Remote manually') 'real Host incident exhausts budget without sixth start'
  [void](Call-Host StopManagedRemote @())
+ # The next independently started session crashes. The eligible normal
+ # restart then enters native authorization (simulated by inert output).
+ [IO.File]::WriteAllText($fake,"@echo off"+[Environment]::NewLine+'echo Desktop Commander Remote is connected'+[Environment]::NewLine+'ping.exe -n 2 127.0.0.1 > NUL'+[Environment]::NewLine+'exit /b 9'+[Environment]::NewLine)
+ [void](Call-Host StartManagedCapture @($fake,$logs))
+ Check (Wait-State 'Ready') 'auth recovery incident initially ready'
+ Check (Wait-CrashFinalized) 'auth recovery incident fully exited'
+ $script:recoveryLaunches=0
+ [IO.File]::WriteAllText($fake,"@echo off"+[Environment]::NewLine+'echo Authenticating with Remote MCP server...'+[Environment]::NewLine+'ping.exe -n 3 127.0.0.1 > NUL'+[Environment]::NewLine+'exit /b 9'+[Environment]::NewLine)
+ [void]$advance.Invoke($runtime,[object[]]@([long]8000,$launch))
+ [void]$advance.Invoke($runtime,[object[]]@([long]8005,$launch))
+ Check ($script:recoveryLaunches -eq 1 -and (Wait-State 'AuthPending')) 'normal crash restart can enter upstream authorization'
+ $authJob=Get-Field 'managedProcess'
+ [void]$advance.Invoke($runtime,[object[]]@([long]9000,$launch))
+ Check ($authJob.Running -and !$authJob.StopRequested -and $script:recoveryLaunches -eq 1 -and [object]::ReferenceEquals($authJob,(Get-Field 'managedProcess'))) 'live authorization is left entirely untouched by crash recovery'
+ Check (Wait-CrashFinalized) 'authorization fixture exits without a user stop'
+ [void]$advance.Invoke($runtime,[object[]]@([long]9100,$launch))
+ [void]$advance.Invoke($runtime,[object[]]@([long]9900,$launch))
+ Check ($script:recoveryLaunches -eq 1 -and !$authJob.StopRequested -and (Get-Field 'managedRecoveryAuthPending')) 'exited unresolved authorization is not admitted to a new automatic restart'
+ [void](Call-Host StopManagedRemote @())
  $first=Read-Previous
  $failedText=[IO.File]::ReadAllText($failed)
  [IO.File]::WriteAllText($fake,"@echo off"+[Environment]::NewLine+'echo Desktop Commander Remote is connected'+[Environment]::NewLine+'echo second-session'+[Environment]::NewLine+'ping.exe -n 30 127.0.0.1 > NUL'+[Environment]::NewLine)

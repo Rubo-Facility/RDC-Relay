@@ -77,7 +77,7 @@ try{
     $raw=& $exe -NoProfile -NonInteractive -File (Join-Path $scripts 'Invoke-RdcTests.ps1') -Profile Full -MaxSuiteSeconds 10
     $code=$LASTEXITCODE
     $partial=($raw -join [Environment]::NewLine)|ConvertFrom-Json
-    Check ($code -eq 2 -and $partial.Overall -ceq 'NOT CHECKED' -and $partial.Passed -eq 50 -and $partial.NotChecked -eq 1 -and $partial.Suites[-1].Reason -ceq 'MISSING_TEST') 'late missing Full suite fails closed'
+    Check ($code -eq 2 -and $partial.Overall -ceq 'NOT CHECKED' -and $partial.Passed -eq 53 -and $partial.NotChecked -eq 1 -and $partial.Suites[-1].Reason -ceq 'MISSING_TEST') 'late missing Full suite fails closed'
     Write-Output 'PASS Full profile and mandatory late gate'
 
     Run-Case 'Release without explicit inputs' 'NOT CHECKED' 2 RELEASE_INPUTS_REQUIRED 90 Release
