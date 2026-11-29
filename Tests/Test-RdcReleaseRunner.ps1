@@ -13,9 +13,15 @@ $scripts=Join-Path $fixture 'Scripts';$tests=Join-Path $fixture 'Tests'
 foreach($p in @($scripts,$tests,$package)){[void][IO.Directory]::CreateDirectory($p)}
 $pass=0
 function Check([bool]$ok,[string]$label){if(!$ok){throw ('FAIL '+$label)};$script:pass++;'PASS '+$label}
+$oldTemp=$env:TEMP;$oldTmp=$env:TMP
+$completed=$false
 try{
+ $isolatedTemp=Join-Path $root 'isolated-temp'
+ [void][IO.Directory]::CreateDirectory($isolatedTemp)
+ $env:TEMP=$isolatedTemp;$env:TMP=$isolatedTemp
  $runner=Join-Path $scripts 'Invoke-RdcTests.ps1'
  [IO.File]::Copy($sourceRunner,$runner,$false)
+ [IO.File]::Copy((Join-Path $repo 'Scripts\rc1-test-log-retention.ps1'),(Join-Path $scripts 'rc1-test-log-retention.ps1'),$false)
  foreach($p in @($setup,$portable,$launcher)){[IO.File]::WriteAllText($p,'inert fixture, not executable')}
  $setupHash=(Get-FileHash -LiteralPath $setup -Algorithm SHA256).Hash
  $zipHash=(Get-FileHash -LiteralPath $portable -Algorithm SHA256).Hash
@@ -79,8 +85,10 @@ try{
  $run=RunRelease $head;$r=$run.Report
  Check ($run.Code -eq 1 -and $r.AutomaticOverall -ceq 'FAIL' -and $r.Overall -ceq 'FAIL' -and $r.Passed -eq 54 -and $r.Failed -eq 1 -and $r.NotChecked -eq 4) 'failed integrity gate prevents subsequent artifact checks'
  Check (@($r.Suites|Where-Object Reason -eq 'PRIOR_REQUIRED_GATE_NOT_PASSED').Count -eq 4 -and !$r.ReleaseQualified) 'every blocked artifact explicitly reported'
+ $completed=$true
 }finally{
+ $env:TEMP=$oldTemp;$env:TMP=$oldTmp
  # Remove only this run's newly generated GUID Temp root, including read-only Git objects.
- if([IO.Directory]::Exists($root)){Remove-Item -LiteralPath $root -Recurse -Force -ErrorAction Stop}
+ if($completed -and [IO.Directory]::Exists($root)){Remove-Item -LiteralPath $root -Recurse -Force -ErrorAction Stop}
 }
 'RDC_RELEASE_RUNNER_SELFTEST_PASS='+$pass+' FAIL=0'

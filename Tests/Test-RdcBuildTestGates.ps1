@@ -22,7 +22,12 @@ $portable=Join-Path $stage 'RDC.Relay.v2.3.4.Portable.zip'
 $oldScenario=$env:RDC_BUILD_GATE_FIXTURE_SCENARIO
 $oldIndex=$env:RDC_BUILD_GATE_FIXTURE_INDEX
 $oldFixture=$env:RDC_BUILD_GATE_FIXTURE_ROOT
+$oldTemp=$env:TEMP;$oldTmp=$env:TMP
+$completed=$false
 try{
+ $isolatedTemp=Join-Path $root 'isolated-temp'
+ [void][IO.Directory]::CreateDirectory($isolatedTemp)
+ $env:TEMP=$isolatedTemp;$env:TMP=$isolatedTemp
  $env:RDC_BUILD_GATE_FIXTURE_INDEX=Join-Path $root 'runs.txt'
  $env:RDC_BUILD_GATE_FIXTURE_ROOT=$fixture
  $env:RDC_BUILD_GATE_FIXTURE_SCENARIO='valid'
@@ -34,7 +39,7 @@ try{
  $names=@($rows|ForEach-Object{$_.Groups[1].Value})
  [IO.File]::WriteAllText((Join-Path $scripts 'names.json'),($names|ConvertTo-Json))
  $runner=@'
-param([string]$Profile,[string]$Package,[string]$Portable,[string]$ExpectedVersion,[string]$ExpectedSetupSha256,[string]$ExpectedPortableSha256,[string]$ExpectedSourceHead)
+param([string]$Profile,[string]$Package,[string]$Portable,[string]$ExpectedVersion,[string]$ExpectedSetupSha256,[string]$ExpectedPortableSha256,[string]$ExpectedSourceHead,[switch]$PreserveEvidence)
 $ErrorActionPreference='Stop'
 $scenario=$env:RDC_BUILD_GATE_FIXTURE_SCENARIO
 $root=Split-Path -Parent $PSScriptRoot
@@ -46,7 +51,7 @@ $release=$Profile -eq 'Release'
 $count=if($release){59}else{54}
 if($release -and ($ExpectedSourceHead -cne $head -or $ExpectedVersion -cne '2.3.4' -or (Get-FileHash -LiteralPath $Portable).Hash -cne $ExpectedPortableSha256 -or (Get-FileHash -LiteralPath (Join-Path $Package 'RDC.Relay.Setup.v2.3.4.exe')).Hash -cne $ExpectedSetupSha256)){throw 'FIXTURE_ARGUMENTS'}
 $report=[ordered]@{
- Schema=3;RunId=$id;Profile=$Profile;Head=$head;Dirty=$false
+ Schema=3;RunId=$id;Profile=$Profile;Head=$head;Dirty=$false;RetentionProtected=[bool]$PreserveEvidence
  Scope=$(if($release){'SOURCE_AND_EXACT_PUBLIC_ARTIFACTS'}else{'SOURCE_AND_ISOLATED_FIXTURES'})
  PlannedSuites=$count;AutomaticOverall='PASS';ArtifactIdentity=$(if($release){[ordered]@{ExpectedSourceHead=$ExpectedSourceHead;Version=$ExpectedVersion;SetupSha256=$ExpectedSetupSha256;PortableSha256=$ExpectedPortableSha256}}else{$null})
  DeferredReleaseGates=@(1..7|ForEach-Object{[ordered]@{Gate=('fixture'+$_);Status='NOT CHECKED'}})
@@ -62,6 +67,7 @@ switch($scenario){
  'duplicate'{$report.Suites[-1].Suite=$report.Suites[0].Suite}
  'wronghead'{$report.Head='0'*40}
  'wrongrunner'{$report.RunnerSha256='A'*64}
+ 'unprotected'{$report.RetentionProtected=$false}
  'badartifact'{$report.ArtifactIdentity.SetupSha256='A'*64}
  'falsequalified'{$report.ReleaseQualified=$true}
  'wrongexit'{$code=0}
@@ -97,7 +103,7 @@ exit $code
  foreach($case in @(
   @('malformed','RDC_BUILD_GATE_REPORT_INVALID'),@('failed','RDC_BUILD_GATE_NOT_PASSED'),
   @('incomplete','RDC_BUILD_GATE_NOT_PASSED'),@('duplicate','RDC_BUILD_GATE_SUITE_INVALID'),
-  @('wronghead','RDC_BUILD_GATE_IDENTITY'),@('wrongrunner','RDC_BUILD_GATE_IDENTITY'),
+  @('wronghead','RDC_BUILD_GATE_IDENTITY'),@('wrongrunner','RDC_BUILD_GATE_IDENTITY'),@('unprotected','RDC_BUILD_GATE_IDENTITY'),
   @('missingreport','RDC_BUILD_GATE_REPORT_MISSING'),@('mismatchreport','RDC_BUILD_GATE_REPORT_MISMATCH')
  )){
   $env:RDC_BUILD_GATE_FIXTURE_SCENARIO=$case[0]
@@ -136,10 +142,12 @@ exit $code
  [IO.File]::WriteAllText($pending,'pending');[IO.File]::WriteAllText($temp,'verified')
  [IO.File]::Replace($temp,$pending,($pending+'.pending.bak'))
  Check ([IO.File]::ReadAllText($pending) -ceq 'verified' -and [IO.File]::ReadAllText($pending+'.pending.bak') -ceq 'pending' -and ![IO.File]::Exists($temp)) 'evidence replacement retains pending backup'
+ $completed=$true
 }finally{
+ $env:TEMP=$oldTemp;$env:TMP=$oldTmp
  $env:RDC_BUILD_GATE_FIXTURE_SCENARIO=$oldScenario
  $env:RDC_BUILD_GATE_FIXTURE_INDEX=$oldIndex
  $env:RDC_BUILD_GATE_FIXTURE_ROOT=$oldFixture
- if([IO.Directory]::Exists($root)){Remove-Item -LiteralPath $root -Recurse -Force -ErrorAction Stop}
+ if($completed -and [IO.Directory]::Exists($root)){Remove-Item -LiteralPath $root -Recurse -Force -ErrorAction Stop}
 }
 'RDC_BUILD_TEST_GATES_PASS='+$pass+' FAIL=0'
