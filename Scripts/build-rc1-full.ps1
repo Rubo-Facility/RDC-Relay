@@ -85,15 +85,37 @@ $compiler=@((Join-Path $env:WINDIR 'Microsoft.NET\Framework64/v4.0.30319/csc.exe
  (Join-Path $env:WINDIR 'Microsoft.NET/Framework/v4.0.30319/csc.exe'))|
  Where-Object{[IO.File]::Exists($_)}|Select-Object -First 1
 if(-not $compiler){throw 'RC1_NO_NET_FRAMEWORK_COMPILER'}
+if($QualificationVersion -cnotmatch '^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$' -or [Version]$QualificationVersion -lt [Version]'1.6.0' -or (!$ReleaseQualification -and $QualificationVersion -cne '1.6.0')){throw 'V16_QUALIFICATION_VERSION'}
+# Numeric builds require the current reviewed Full gate before creating a stage.
+# Legacy RC1 owner-pilot route remains historical and is not a release route.
+$buildIdentity=$null;$fullEvidence=$null
+if($ReleaseQualification){
+ . (Join-Path $PSScriptRoot 'rc1-build-test-gates.ps1')
+ $buildIdentity=Get-RdcBuildSourceIdentity $repo
+ if($buildIdentity.Branch -cne $branch){throw 'RDC_BUILD_SOURCE_CHANGED'}
+ $fullEvidence=Invoke-RdcBuildTestGate -Repo $repo -Identity $buildIdentity -Profile Full
+ Write-Output ('RDC_BUILD_FULL_RUN_ID='+$fullEvidence.RunId)
+ Assert-RdcBuildSourceIdentity $repo $buildIdentity
+}
 $dist=Join-Path $repo 'dist'
 Check-Path $dist
 if(-not [IO.Directory]::Exists($dist)){[void][IO.Directory]::CreateDirectory($dist)}
-if($QualificationVersion -cnotmatch '^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$' -or [Version]$QualificationVersion -lt [Version]'1.6.0' -or (!$ReleaseQualification -and $QualificationVersion -cne '1.6.0')){throw 'V16_QUALIFICATION_VERSION'}
 $prefix=if($PublicPreflight){'RDCRelay-'+$QualificationVersion+'-PublicPreflight-'}elseif($ReleaseQualification){'RDCRelay-'+$QualificationVersion+'-Qualification-'}else{'RDCRelay-1.6.0-RC1-Full-'}
 $stage=Join-Path $dist ($prefix+[Guid]::NewGuid().ToString('N'))
 $package=Join-Path $stage 'package'
 $payload=Join-Path $package 'Source'
+if([IO.Directory]::Exists($stage) -or [IO.File]::Exists($stage)){throw 'RDC_BUILD_STAGE_COLLISION'}
 [void][IO.Directory]::CreateDirectory($payload)
+$evidencePath=Join-Path $stage 'build-test-evidence.json'
+if($ReleaseQualification){
+ # Outside package: never included in Setup resources or Portable.
+ $buildEvidence=[ordered]@{
+  Schema=1;SourceHead=$buildIdentity.Head;SourceBranch=$buildIdentity.Branch;RunnerSha256=$buildIdentity.RunnerSha256;
+  Version=$QualificationVersion;PublicPreflight=[bool]$PublicPreflight;Full=$fullEvidence;
+  SetupSha256=$null;PortableSha256=$null;Release=$null;AutomaticOverall='NOT CHECKED';Overall='NOT CHECKED';ReleaseQualified=$false
+ }
+ [IO.File]::WriteAllText($evidencePath,($buildEvidence|ConvertTo-Json -Depth 8),(New-Object Text.UTF8Encoding($false)))
+}
 foreach($name in $names){
  $destination=Join-Path $payload $name
  [void][IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($destination))
@@ -211,18 +233,46 @@ try{
   }
  }
 }finally{$verify.Dispose()}
-Write-Output ('RC1_FULL_PACKAGE='+$package)
-Write-Output ('RC1_FULL_SETUP='+$setup)
-Write-Output ('RC1_FULL_PORTABLE='+$portable)
-Write-Output ('RC1_FULL_SETUP_SHA256='+(Get-FileHash -LiteralPath $setup -Algorithm SHA256).Hash)
-Write-Output ('RC1_FULL_PORTABLE_SHA256='+(Get-FileHash -LiteralPath $portable -Algorithm SHA256).Hash)
-Write-Output ('RC1_FULL_PAYLOAD_MEMBERS='+$required.Count)
-Write-Output 'RC1_FULL_PREPARED_NOT_INSTALLED=TRUE'
+# Keep all numeric version checks before postbuild evidence and success markers.
 if($ReleaseQualification){
  foreach($exe in @($setup,$launcher)){
   $info=[Diagnostics.FileVersionInfo]::GetVersionInfo($exe)
   if($info.FileVersion -cne ($QualificationVersion+'.0') -or $info.CompanyName -cne 'RUBASS'){throw 'RDC_V16_QUALIFICATION_PE_VERSION'}
  }
+ Assert-RdcBuildSourceIdentity $repo $buildIdentity
+}
+$setupDigest=(Get-FileHash -LiteralPath $setup -Algorithm SHA256).Hash
+$portableDigest=(Get-FileHash -LiteralPath $portable -Algorithm SHA256).Hash
+if($ReleaseQualification){
+ $buildEvidence.SetupSha256=$setupDigest
+ $buildEvidence.PortableSha256=$portableDigest
+ if($PublicPreflight){
+  $buildEvidence.Release=Invoke-RdcBuildTestGate -Repo $repo -Identity $buildIdentity -Profile Release -Package $package -Portable $portable -Version $QualificationVersion -SetupSha256 $setupDigest -PortableSha256 $portableDigest
+  $buildEvidence.AutomaticOverall=$buildEvidence.Release.AutomaticOverall
+ }else{
+  # The public-only Release plan cannot qualify a private numeric package.
+  $buildEvidence.Release=[ordered]@{AutomaticOverall='NOT CHECKED';Overall='NOT CHECKED';Reason='NONPUBLIC_RELEASE_PROFILE_UNSUPPORTED'}
+ }
+ # Commit evidence atomically within the fresh stage; pending evidence survives a failure.
+ $evidenceTemp=$evidencePath+'.tmp'
+ [IO.File]::WriteAllText($evidenceTemp,($buildEvidence|ConvertTo-Json -Depth 8),(New-Object Text.UTF8Encoding($false)))
+ [IO.File]::Replace($evidenceTemp,$evidencePath,($evidencePath+'.pending.bak'))
+ Write-Output ('RDC_BUILD_TEST_EVIDENCE='+$evidencePath)
+ Write-Output ('RDC_BUILD_AUTOMATIC_OVERALL='+$buildEvidence.AutomaticOverall)
+ Write-Output 'RDC_BUILD_RELEASE_QUALIFIED=FALSE'
+}
+Write-Output ('RC1_FULL_PACKAGE='+$package)
+Write-Output ('RC1_FULL_SETUP='+$setup)
+Write-Output ('RC1_FULL_PORTABLE='+$portable)
+Write-Output ('RC1_FULL_SETUP_SHA256='+$setupDigest)
+Write-Output ('RC1_FULL_PORTABLE_SHA256='+$portableDigest)
+Write-Output ('RC1_FULL_PAYLOAD_MEMBERS='+$required.Count)
+Write-Output 'RC1_FULL_PREPARED_NOT_INSTALLED=TRUE'
+if($ReleaseQualification){
  Write-Output ('RDC_V16_QUALIFICATION_NUMERIC_VERSION='+$QualificationVersion)
- if($PublicPreflight){Write-Output 'RDC_V16_PUBLIC_PREFLIGHT_ONLY_NO_PUBLICATION=TRUE'}else{Write-Output 'RDC_V16_QUALIFICATION_NOT_PUBLISHABLE=TRUE'}
+ if($PublicPreflight){
+  Write-Output 'RDC_V16_PUBLIC_PREFLIGHT_ONLY_NO_PUBLICATION=TRUE'
+  # Automatic checks passed; publication still requires external acceptance.
+  exit 2
+ }else{Write-Output 'RDC_V16_QUALIFICATION_NOT_PUBLISHABLE=TRUE'}
 }
