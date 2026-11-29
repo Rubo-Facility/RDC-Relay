@@ -70,6 +70,29 @@ try{
  $failedText=[IO.File]::ReadAllText($failed)
  Check ($failedText.Contains('cmd_exit=9') -and $failedText.Contains('Device startup failed: test') -and $failedText.Contains('stop_requested=no')) 'Host records verified exit code and captured failed output'
  Check ((Read-Previous) -ceq $first) 'failed launch does not replace successful previous'
+ # R08 actual owned capture and Job admission; callback counts launches.
+ $advance=$runtime.GetType().GetMethod('AdvanceManagedCrashRecovery',$flags)
+ $script:recoveryLaunches=0
+ $launch=[Action]{ $script:recoveryLaunches++ }
+ [void]$advance.Invoke($runtime,[object[]]@([long]1000,$launch))
+ Check ($script:recoveryLaunches -eq 0 -and !(Get-Field 'managedRecoveryExitEligible')) 'initial failure before verified Ready does not schedule restart'
+ [IO.File]::WriteAllText($fake,"@echo off"+[Environment]::NewLine+'echo Desktop Commander Remote is connected'+[Environment]::NewLine+'ping.exe -n 2 127.0.0.1 > NUL'+[Environment]::NewLine+'exit /b 9'+[Environment]::NewLine)
+ [void](Call-Host StartManagedCapture @($fake,$logs))
+ Check (Wait-State 'Ready') 'recovery fixture acquires verified live Ready'
+ $job=Get-Field 'managedProcess';$timer=[Diagnostics.Stopwatch]::StartNew()
+ while($job.Running -and $timer.ElapsedMilliseconds -lt 5000){[void]$advance.Invoke($runtime,[object[]]@([long]1000,$launch));Start-Sleep -Milliseconds 25}
+ Check (!$job.Running -and $script:recoveryLaunches -eq 0) 'live owned job never triggers recovery'
+ $timer.Restart()
+ do{[void](Call-Host RefreshManagedRemote @());if($null -eq (Get-Field 'managedLogSessions')){break};Start-Sleep -Milliseconds 25}while($timer.ElapsedMilliseconds -lt 4000)
+ [void]$advance.Invoke($runtime,[object[]]@([long]1000,$launch))
+ Check ($state.Snapshot()['status'] -ceq 'Automatic recovery attempt 1 of 5 pending' -and $script:recoveryLaunches -eq 0) 'verified unexpected full exit schedules first attempt'
+ [void]$advance.Invoke($runtime,[object[]]@([long]1004,$launch))
+ Check ($script:recoveryLaunches -eq 0) 'actual Host adapter respects delay'
+ [void](Call-Host StopManagedRemote @())
+ [void]$advance.Invoke($runtime,[object[]]@([long]2000,$launch))
+ Check ($script:recoveryLaunches -eq 0 -and $state.Snapshot()['status'] -ceq 'Host-owned Remote stopped') 'explicit Stop cancels pending recovery without another launch'
+ $first=Read-Previous
+ $failedText=[IO.File]::ReadAllText($failed)
  [IO.File]::WriteAllText($fake,"@echo off"+[Environment]::NewLine+'echo Desktop Commander Remote is connected'+[Environment]::NewLine+'echo second-session'+[Environment]::NewLine+'ping.exe -n 30 127.0.0.1 > NUL'+[Environment]::NewLine)
  [void](Call-Host StartManagedCapture @($fake,$logs))
  Check (Wait-State 'Ready') 'next valid session can start after failed launch'
