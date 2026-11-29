@@ -1,11 +1,18 @@
-﻿param([Parameter(Mandatory=$true)][string]$Package)
+﻿param([Parameter(Mandatory=$true)][string]$Package,[Parameter(Mandatory=$true)][string]$Portable,[Parameter(Mandatory=$true)][string]$ExpectedVersion,[Parameter(Mandatory=$true)][string]$ExpectedSetupSha256,[Parameter(Mandatory=$true)][string]$ExpectedPortableSha256)
 $ErrorActionPreference='Stop'
+. (Join-Path $PSScriptRoot 'Read-RdcPublicArtifactIntegrity.ps1')
+$artifact=Read-RdcPublicArtifactIntegrity -Package $Package -Portable $Portable -ExpectedVersion $ExpectedVersion -ExpectedSetupSha256 $ExpectedSetupSha256 -ExpectedPortableSha256 $ExpectedPortableSha256
+$Package=[IO.Path]::GetFullPath($Package)
 $p=Join-Path $Package 'Source\update-notice.ps1'
 $t=$null;$e=$null;$ast=[Management.Automation.Language.Parser]::ParseFile($p,[ref]$t,[ref]$e)
 if($e.Count){throw ($e|Out-String)}
-$fn=@($ast.FindAll({param($a)$a -is [Management.Automation.Language.FunctionDefinitionAst] -and ($a.Name -like '*RdcFullHost*' -or $a.Name -eq 'Show-RdcFullUpdateMessage')},$false))
-if($fn.Count -ne 11){throw ('HELPER_FUNCTION_COUNT='+$fn.Count)}
-foreach($f in $fn){. ([scriptblock]::Create($f.Extent.Text))}
+foreach($name in @('Test-RdcFullHostInstalled','Test-RdcFullHostAssetUri','Test-RdcFullHostBytes','Assert-RdcFullHostUpdatePath','Save-RdcFullHostCandidate','Invoke-RdcFullHostCandidate')){
+ $defs=@($ast.FindAll({param($node)$node -is [Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -ceq $name},$false))
+ if($defs.Count -ne 1){throw ('HELPER_FUNCTION_BOUNDARY '+$name)}
+ . ([scriptblock]::Create($defs[0].Extent.Text))
+}
+$v=[version]$ExpectedVersion
+$nextVersion=$v.Major.ToString()+'.'+$v.Minor+'.'+($v.Build+1)
 $pass=0
 function Check([bool]$ok,[string]$label){if(!$ok){throw ('FAIL '+$label)};$script:pass++;'PASS '+$label}
 $OwnerGui=$true;$SelfTest=$false;$script:ownerManagedMode=$false
@@ -15,9 +22,9 @@ foreach($u in @('http://github.com/a','https://github.com.evil.test/a','https://
 [byte[]]$bytes=77,90,1,2,3,4
 $sha=[Security.Cryptography.SHA256]::Create()
 try{$hash=[BitConverter]::ToString($sha.ComputeHash($bytes)).Replace('-','')}finally{$sha.Dispose()}
-$offer=[pscustomobject]@{Version='1.6.1';Digest=$hash;Bytes=$bytes.Length}
+$offer=[pscustomobject]@{Version=$nextVersion;Digest=$hash;Bytes=$bytes.Length}
 Check (Test-RdcFullHostBytes $bytes $offer) 'exact future installer fixture'
-$bad=[pscustomobject]@{Version='1.6.1';Digest=('A'*64);Bytes=$bytes.Length}
+$bad=[pscustomobject]@{Version=$nextVersion;Digest=('A'*64);Bytes=$bytes.Length}
 Check (!(Test-RdcFullHostBytes $bytes $bad)) 'wrong digest refused'
 $bad.Digest=$hash;$bad.Bytes=5
 Check (!(Test-RdcFullHostBytes $bytes $bad)) 'wrong length refused'

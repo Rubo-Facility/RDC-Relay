@@ -15,15 +15,15 @@ static const float3 HOT_WHITE = float3(1.0, 0.985, 0.955);
 // Analogous state palettes keep the two-colour identity of the normal divider:
 // danger stays red-led with a red-orange partner; recovery stays green-led with
 // a yellow-green partner so it reads as success rather than warning.
-static const float3 FAULT_RED        = float3(0.95, 0.14, 0.20);
-static const float3 FAULT_RED_ORANGE = float3(0.98, 0.31, 0.12);
-static const float3 FAULT_HOT        = float3(1.00, 0.58, 0.34);
+static const float3 FAULT_RED        = float3(217.0/255.0,130.0/255.0,130.0/255.0);
+static const float3 FAULT_RED_ORANGE = float3(196.0/255.0,122.0/255.0,113.0/255.0);
+static const float3 FAULT_HOT        = float3(233.0/255.0,179.0/255.0,164.0/255.0);
 static const float3 RECOVERY_GREEN   = float3(0.18, 0.92, 0.35);
 static const float3 RECOVERY_LIME    = float3(0.70, 0.96, 0.20);
 static const float3 RECOVERY_HOT     = float3(1.00, 0.98, 0.68);
-static const float3 STARTUP_YELLOW   = float3(1.00, 0.78, 0.16);
-static const float3 STARTUP_AMBER    = float3(0.96, 0.48, 0.09);
-static const float3 STARTUP_HOT      = float3(1.00, 0.94, 0.58);
+static const float3 STARTUP_YELLOW   = float3(217.0/255.0,199.0/255.0,122.0/255.0);
+static const float3 STARTUP_AMBER    = float3(185.0/255.0,154.0/255.0,101.0/255.0);
+static const float3 STARTUP_HOT      = float3(233.0/255.0,219.0/255.0,167.0/255.0);
 
 float3 statePrimary()
 {

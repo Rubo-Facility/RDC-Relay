@@ -16,8 +16,11 @@ Check ((Format-Rc1JournalLine 7 'Remote tool completed|7|read_file|report.txt') 
  '000007 │ ✅ Чтение файла → report.txt') 'missing locale data preserves exact legacy Russian journal'
 $ru=[RdcUiLanguage]::LoadResources($source,'ru-RU')
 $en=[RdcUiLanguage]::LoadResources($source,'en-US')
-Check ($ru.Count -eq $en.Count -and $ru.Count -ge 135) 'both new resource catalogs load with all journal and notification keys'
+Check ($ru.Count -gt 0 -and $en.Count -gt 0) 'both catalogs loaded for journal behavior; parity checked by OwnerLanguage'
 $script:ownerUiTexts=$ru
+Check ((Format-Rc1JournalLine 22 'Remote session expired') -ceq '000022 │ ❌ Сессия Remote истекла; требуется переподключение' -and (Format-Rc1JournalLine 23 'Remote authorization timed out') -ceq '000023 │ ❌ Время авторизации Remote истекло') 'Russian terminal auth events localized'
+Check ((Format-Rc1JournalLine 24 'Remote session restored') -ceq '000024 │ ✅ Сессия Remote восстановлена' -and (Format-Rc1JournalLine 25 'Remote token refresh succeeded') -ceq '000025 │ ✅ Сессия Remote обновлена') 'Russian native session restoration and renewal localized'
+Check ((Format-Rc1JournalLine 21 'Remote status update failed') -ceq '000021 │ ⚠️ Ошибка обновления статуса Remote') 'Russian status-write failure is not channel unavailable'
 Check ((Get-Rc1JournalUiText 'journal.ack.switchAccountAccepted' '') -ceq
  'Host принял смену аккаунта; ожидается штатный выход и новый вход.' -and
  (Get-Rc1JournalUiText 'journal.ack.actionConfirmed' '').Replace('{action}','START') -ceq
@@ -29,6 +32,9 @@ Add-Rc1OwnerDetailedEvent 'Remote' (Format-Rc1JournalLine 9 'Remote connected')
 $oldLine=[string]$script:ownerDetailedJournal[0]
 Check ($oldLine.Contains('UTC / получено] [Remote]') -and $oldLine.EndsWith('🔌 Remote → подключён')) 'new Russian detailed entry stamped once with received time'
 $script:ownerUiTexts=$en
+Check ((Format-Rc1JournalLine 22 'Remote session expired') -ceq '000022 │ ❌ Remote session expired; reconnect required' -and (Format-Rc1JournalLine 23 'Remote authorization timed out') -ceq '000023 │ ❌ Remote authorization timed out') 'English terminal auth events localized'
+Check ((Format-Rc1JournalLine 24 'Remote session restored') -ceq '000024 │ ✅ Remote session restored' -and (Format-Rc1JournalLine 25 'Remote token refresh succeeded') -ceq '000025 │ ✅ Remote session renewed') 'English native session restoration and renewal localized'
+Check ((Format-Rc1JournalLine 21 'Remote status update failed') -ceq '000021 │ ⚠️ Remote status update failed') 'English status-write failure is not channel unavailable'
 Check ((Get-Rc1JournalUiText 'journal.ack.switchAccountAccepted' '') -ceq
  'Host accepted the account switch; waiting for the normal sign-out and new sign-in.' -and
  (Get-Rc1JournalUiText 'journal.ack.actionConfirmed' '').Replace('{action}','START') -ceq
@@ -100,6 +106,41 @@ Check ($hostSource.Contains('Append("gui",code);') -and
 $errors=$null;$tokens=$null
 [void][Management.Automation.Language.Parser]::ParseFile((Join-Path $source 'rc1-owner-gui.ps1'),[ref]$tokens,[ref]$errors)
 Check ($errors.Count -eq 0) 'journal source parses in Windows PowerShell 5.1'
+# Completion presentation and export reuse exact production functions.
+$script:ownerUiTexts=$en
+$p=Get-Rc1OwnerConnectionText 'Disconnected' 'Host-owned Remote process exited' $false 'idle' 'unexpected_after_ready'
+Check ($p.CompletionFault -and $p.Detail -ceq 'Remote exited unexpectedly') 'unexpected exit uses English fault presentation'
+$p=Get-Rc1OwnerConnectionText 'Disconnected' '' $false 'idle' 'authorization_stop_requested'
+Check (-not $p.CompletionFault -and $p.Detail -ceq 'Stopped during authorization') 'requested authorization stop is not a fault'
+$p=Get-Rc1OwnerConnectionText 'Ready' '' $false 'idle' 'unexpected_after_ready'
+Check (-not $p.CompletionFault -and $p.Name -ceq 'Connected') 'stale completion cannot override active Ready'
+$p=Get-Rc1OwnerConnectionText 'Disconnected' '' $true 'idle' 'unexpected_after_ready'
+Check (-not $p.CompletionFault) 'observed Remote not reclassified by owned completion'
+$script:ownerUiTexts=$ru
+$p=Get-Rc1OwnerConnectionText 'Disconnected' '' $false 'idle' 'exit_before_ready'
+Check ($p.CompletionFault -and $p.Detail -ceq 'Remote завершился до подключения') 'Russian early exit detail'
+Check ((Get-Rc1OwnerCompletionKind 'private payload') -ceq 'unknown') 'unknown completion not rendered verbatim'
+$ast=[Management.Automation.Language.Parser]::ParseFile((Join-Path $source 'remote-window.ps1'),[ref]$tokens,[ref]$errors)
+foreach($name in @('Get-RdcOwnerDialogText','Get-RdcOwnerJournalText')){
+ $fn=$ast.Find({param($n) $n -is [Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -ceq $name},$true)
+ if(-not $fn){throw 'MISSING_JOURNAL_FUNCTION'}
+ . ([scriptblock]::Create($fn.Extent.Text))
+}
+$OwnerGui=$true
+$script:ownerJournalRemoteState='Disconnected'
+$script:ownerJournalOwnership='Owned'
+$script:ownerJournalToolActivity='idle'
+$script:ownerJournalRemotePid=0
+$script:ownerJournalLastSnapshotUtc=[DateTime]::MinValue
+$script:ownerRecentDiagnostics=@()
+$script:ownerDetailedJournal=@()
+$script:ownerAttemptDiagnostics=@('attempt_phase=completed','completion_kind=exit_before_ready','cmd_exit=0',
+ 'runtime ProgramFiles: node=missing npm=missing npx=missing','runtime AppDataNpm: node=private_path npm=present npx=present','relay_version=1.6.0 relay_mode=portable','runtime_selected=ProgramFiles','relay_version=private_version relay_mode=installed','runtime_selected=private_path','RAW_PRIVATE_DATA')
+$report=Get-RdcOwnerJournalText
+Check ($report.Contains('ДИАГНОСТИКА ТЕКУЩЕЙ ИЛИ ПОСЛЕДНЕЙ ПОПЫТКИ') -and $report.Contains('cmd_exit=0') -and $report.Contains('node=missing') -and $report.Contains('relay_version=1.6.0 relay_mode=portable') -and $report.Contains('runtime_selected=ProgramFiles') -and -not $report.Contains('private_version') -and -not $report.Contains('private_path') -and -not $report.Contains('RAW_PRIVATE_DATA')) 'Russian export includes only allowlisted attempt lines'
+$script:ownerUiTexts=$en
+$report=Get-RdcOwnerJournalText
+Check ($report.Contains('CURRENT OR LAST ATTEMPT (Host observations)') -and $report.Contains('completion_kind=exit_before_ready') -and $report.Contains('relay_version=1.6.0 relay_mode=portable') -and $report.Contains('runtime_selected=ProgramFiles') -and -not $report.Contains('private_version') -and -not $report.Contains('private_path') -and -not $report.Contains('RAW_PRIVATE_DATA')) 'English export retains invariant diagnostics'
 Write-Output ('RC1_OWNER_JOURNAL_LANGUAGE_PASS='+$pass+' FAIL='+$fail)
 if($fail){exit 1}
 exit 0

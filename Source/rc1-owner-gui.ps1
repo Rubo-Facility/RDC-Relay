@@ -80,12 +80,22 @@ function Format-Rc1JournalLine([long]$number,[string]$message) {
  if($text -cmatch '\ARemote tool started: ([a-z][a-z0-9_]{1,39})\z'){
   return $gutter+'🔧 '+(Get-Rc1ToolAction ([string]$Matches[1]))+' → '+$unknown
  }
+ if($text -cmatch '\AAutomatic recovery attempt ([1-5]) of 5 pending\z'){
+  return $gutter+(Get-Rc1JournalUiText 'owner.recovery.pending' 'Попытка {attempt} из 5').Replace('{attempt}',[string]$Matches[1])
+ }
  switch -CaseSensitive ($text) {
+  'Automatic recovery exhausted; start Remote manually' {return $gutter+(Get-Rc1JournalUiText 'owner.recovery.exhausted' 'Попытки исчерпаны. Запустите Remote')}
+  'Automatic recovery blocked; start Remote manually' {return $gutter+(Get-Rc1JournalUiText 'owner.recovery.blocked' 'Восстановление остановлено. Запустите Remote')}
   'Remote tool started' {return $gutter+'🔧 '+(Get-Rc1JournalUiText 'journal.tool.operation' 'Операция')+' → '+$unknown}
   'Remote tool completed' {return $gutter+'✅ '+(Get-Rc1JournalUiText 'journal.tool.operation' 'Операция')+' → '+$unknown}
   'Remote tool failed' {return $gutter+'❌ '+(Get-Rc1JournalUiText 'journal.tool.operation' 'Операция')+' → '+$unknown}
   'Remote connected' {return $gutter+(Get-Rc1JournalUiText 'journal.event.remoteConnected' '🔌 Remote → подключён')}
   'Authentication pending' {return $gutter+(Get-Rc1JournalUiText 'journal.event.authenticationPending' '⏳ Авторизация → ожидание')}
+  'Remote session restored' {return $gutter+(Get-Rc1JournalUiText 'journal.event.sessionRestored' '✅ Сессия Remote восстановлена')}
+  'Remote token refresh succeeded' {return $gutter+(Get-Rc1JournalUiText 'journal.event.tokenRefreshed' '✅ Сессия Remote обновлена')}
+  'Remote session expired' {return $gutter+(Get-Rc1JournalUiText 'journal.event.sessionExpired' '❌ Сессия Remote истекла; требуется переподключение')}
+  'Remote authorization timed out' {return $gutter+(Get-Rc1JournalUiText 'journal.event.authorizationTimeout' '❌ Время авторизации Remote истекло')}
+  'Remote status update failed' {return $gutter+(Get-Rc1JournalUiText 'journal.event.statusUpdateFailed' 'Remote status update failed')}
   'Remote channel unavailable' {return $gutter+(Get-Rc1JournalUiText 'journal.event.channelUnavailable' '❌ Канал Remote → недоступен')}
   'Remote start failed' {return $gutter+(Get-Rc1JournalUiText 'journal.event.remoteStartFailed' '❌ Запуск Remote → ошибка')}
   'Local MCP recovering' {return $gutter+(Get-Rc1JournalUiText 'journal.event.mcpRecovering' '⏳ MCP → восстановление')}
@@ -195,8 +205,11 @@ function Get-Rc1QuotaStatus([string]$path,[string]$expectedEmail,[DateTime]$nowU
  if(-not $path -or -not $expectedEmail -or -not [IO.File]::Exists($path)){return $missing}
  try {
   $file=Get-Item -LiteralPath $path -ErrorAction Stop
-  if($file.Length -lt 40 -or $file.Length -gt 512){return $missing}
+  if($file.Length -lt 40 -or $file.Length -gt 512 -or ($file.Attributes -band [IO.FileAttributes]::ReparsePoint)){return $missing}
+  $folder=[IO.Path]::GetDirectoryName([IO.Path]::GetFullPath($path))
+  if(([IO.File]::GetAttributes($folder) -band [IO.FileAttributes]::ReparsePoint) -ne 0){return $missing}
   $raw=[IO.File]::ReadAllText($path,[Text.Encoding]::UTF8)
+  if($raw.Length -gt 512){return $missing}
   $data=ConvertFrom-Json -InputObject $raw -ErrorAction Stop
   if([string]$data.source -cne 'official-remote-who-am-i'){return $missing}
   if(-not [string]::Equals([string]$data.accountEmail,$expectedEmail.Trim(),
@@ -219,7 +232,34 @@ function Get-Rc1QuotaStatus([string]$path,[string]$expectedEmail,[DateTime]$nowU
 # RC1 Owner-only presentation: translate the six Host state codes into a
 # short Russian title, with an independent, allowlisted explanation underneath.
 # Never render raw Host status/diagnostics or alter the actual Remote state.
-function Get-Rc1OwnerConnectionText([string]$state,[string]$detail,[bool]$observed,[string]$activity='idle') {
+function Get-Rc1OwnerCompletionKind([string]$value) {
+ if($value -cin @('preflight_failed','launch_failed','exit_before_ready','startup_stop_requested',
+    'authorization_stop_requested','stop_requested_after_ready','unexpected_after_ready')){return $value}
+ return 'unknown'
+}
+function Get-Rc1OwnerConnectionText([string]$state,[string]$detail,[bool]$observed,[string]$activity='idle',[string]$completion='unknown') {
+ # Presentation only: Host retains its technical state and permissions.
+ if(-not $observed -and $state -ceq 'Reconnecting' -and $detail -cmatch '\AAutomatic recovery attempt ([1-5]) of 5 pending\z'){
+  return @{Name=(Get-RdcOwnerUiText 'owner.connection.name.reconnecting' 'Восстановление');Detail=(Get-RdcOwnerUiText 'owner.recovery.pending' 'Попытка {attempt} из 5').Replace('{attempt}',[string]$Matches[1])}
+ }
+ if(-not $observed -and $state -ceq 'Fault' -and $detail -cin @('Automatic recovery exhausted; start Remote manually','Automatic recovery blocked; start Remote manually')){
+  return @{Name=(Get-RdcOwnerUiText 'owner.connection.name.fault' 'Ошибка связи');Detail=$(if($detail -ceq 'Automatic recovery exhausted; start Remote manually'){Get-RdcOwnerUiText 'owner.recovery.exhausted' 'Попытки исчерпаны. Запустите Remote'}else{Get-RdcOwnerUiText 'owner.recovery.blocked' 'Восстановление остановлено. Запустите Remote'})}
+ }
+ if(-not $observed -and $state -ceq 'Fault' -and $detail -cin @('Remote session expired','Remote authorization timed out')){
+  $name=if($detail -ceq 'Remote session expired'){Get-RdcOwnerUiText 'owner.connection.name.sessionExpired' 'Сессия истекла'}else{Get-RdcOwnerUiText 'owner.connection.name.authorizationTimeout' 'Время авторизации истекло'}
+  return @{Name=$name;Detail=(Get-RdcOwnerUiText 'owner.connection.detail.auth.retry' 'Переподключите или запустите Remote')}
+ }
+ if(-not $observed -and $state -ceq 'Disconnected'){
+  switch -CaseSensitive ($completion){
+   'exit_before_ready' {return @{Name=(Get-RdcOwnerUiText 'owner.connection.name.fault' 'Ошибка связи');Detail=(Get-RdcOwnerUiText 'owner.completion.beforeReady' 'Remote завершился до подключения');CompletionFault=$true}}
+   'unexpected_after_ready' {return @{Name=(Get-RdcOwnerUiText 'owner.connection.name.fault' 'Ошибка связи');Detail=(Get-RdcOwnerUiText 'owner.completion.unexpected' 'Remote неожиданно завершился');CompletionFault=$true}}
+   'launch_failed' {return @{Name=(Get-RdcOwnerUiText 'owner.connection.name.fault' 'Ошибка связи');Detail=(Get-RdcOwnerUiText 'owner.connection.detail.fault.start' 'Не удалось запустить Remote');CompletionFault=$true}}
+   'authorization_stop_requested' {return @{Name=(Get-RdcOwnerUiText 'owner.connection.name.disconnected' 'Отключён');Detail=(Get-RdcOwnerUiText 'owner.completion.authStopped' 'Остановка при авторизации')}}
+   'startup_stop_requested' {return @{Name=(Get-RdcOwnerUiText 'owner.connection.name.disconnected' 'Отключён');Detail=(Get-RdcOwnerUiText 'owner.completion.startStopped' 'Запуск остановлен')}}
+   'stop_requested_after_ready' {return @{Name=(Get-RdcOwnerUiText 'owner.connection.name.disconnected' 'Отключён');Detail=''}}
+  }
+ }
+
  # Quietness is not a positive proof of connectivity, nor a recovery event.
  # This trusted Host reason is display-only: never promote technical Ready.
  if(-not $observed -and $state -ceq 'Reconnecting' -and
@@ -263,6 +303,7 @@ function Get-Rc1OwnerConnectionText([string]$state,[string]$detail,[bool]$observ
   }
   'Reconnecting' {
    if($observed){(Get-RdcOwnerUiText 'owner.connection.detail.reconnecting.observed' 'Проверка связи; только наблюдение')}
+   elseif($detail -ceq 'Remote status update failed'){(Get-RdcOwnerUiText 'owner.connection.detail.statusUpdateFailed' 'Status update failed; awaiting evidence')}
    else{(Get-RdcOwnerUiText 'owner.connection.detail.reconnecting.managed' 'Восстановление связи')}
    break
   }
@@ -270,9 +311,10 @@ function Get-Rc1OwnerConnectionText([string]$state,[string]$detail,[bool]$observ
    if($observed){(Get-RdcOwnerUiText 'owner.connection.detail.fault.observed' 'Сессия недоступна')}
    else{
     switch -CaseSensitive ($detail) {
+     'Remote status update failed' {(Get-RdcOwnerUiText 'owner.connection.detail.statusUpdateFailed' 'Status update failed; awaiting evidence');break}
      'Remote channel unavailable' {(Get-RdcOwnerUiText 'owner.connection.detail.fault.channel' 'Канал недоступен');break}
      'Remote start failed' {(Get-RdcOwnerUiText 'owner.connection.detail.fault.start' 'Не удалось запустить Remote');break}
-     'Required Node.js runtime is missing; run RDC Relay Setup' {(Get-RdcOwnerUiText 'owner.connection.detail.fault.nodeMissing' 'Требуется повторная установка RDC Relay');break}
+     'Required Node.js runtime is missing; run RDC Relay Setup' {(Get-RdcOwnerUiText 'owner.connection.detail.fault.nodeMissing' 'Нужен Node.js: Setup или выход из трея и запуск Portable');break}
      'Remote startup failed; inspect Host status and retry manually' {
       (Get-RdcOwnerUiText 'owner.connection.detail.fault.autoStart' 'Запустите Remote вручную');break
      }
@@ -369,7 +411,7 @@ function Apply-RdcOwnerLocale([switch]$Force){
  # Re-render only the last validated Host status; never re-read provider text or IPC.
  if($script:ownerLastSafePresentation){
   $safe=$script:ownerLastSafePresentation
-  $localized=Get-Rc1OwnerConnectionText ([string]$safe.State) ([string]$safe.Detail) ([bool]$safe.Observed) ([string]$safe.Activity)
+  $localized=Get-Rc1OwnerConnectionText ([string]$safe.State) ([string]$safe.Detail) ([bool]$safe.Observed) ([string]$safe.Activity) ([string]$safe.Completion)
   Set-State $localized.Name $localized.Detail $safe.Color
  }
  # The already-authorized periodic GET_SNAPSHOT rebuilds the sanitized fallback
@@ -518,8 +560,10 @@ function Start-RdcOwnerGui {
  $script:ownerLastShownToolActivity=''
  $script:ownerRemoteBornTicks=0
  $script:ownerLastSnapshotUtcTicks=0
+ $script:ownerDiagnosticSnapshot=$null
  $script:ownerRemotePid=0
  $script:ownerLastUptimeText=''
+ $script:ownerQuotaAccount=''
  $script:ownerQuotaPath=Join-Path (Join-Path $env:LOCALAPPDATA 'RDCRelayOwnerPilot') 'remote-usage-cache.json'
  $script:ownerQuotaEnabledPath=Join-Path (Join-Path $env:LOCALAPPDATA 'RDCRelayOwnerPilot') 'quota-display.opt-in'
  $quotaAuthItem.Checked=[bool](Test-Rc1QuotaDisplayEnabled $script:ownerQuotaEnabledPath)
@@ -529,6 +573,7 @@ function Start-RdcOwnerGui {
  $script:ownerLastLogEpoch=-1
  $script:ownerDetailedJournal=New-Object 'System.Collections.Generic.List[string]'
  $script:ownerRecentDiagnostics=@()
+ $script:ownerAttemptDiagnostics=@()
  $script:ownerJournalRemoteState='Unknown'
  $script:ownerJournalRemotePid=0
  $script:ownerJournalOwnership='Unknown'
@@ -596,6 +641,17 @@ function Start-RdcOwnerGui {
         [bool]$remoteSnapshot.isActualRemote -ne $script:ownerRealMode){
       throw 'RC1_REMOTE_MODE_MISMATCH'
      }
+     # Quota eligibility comes from Host-owned identity, not the visual
+     # connection caption. Clear on loss/change, without waiting 15 seconds.
+     $quotaAccount=''
+     if($script:ownerManagedMode -and $snapshot.quotaAccountEligible -eq $true -and
+        [string]$snapshot.remoteIdentity.user -cmatch '\A[A-Za-z0-9._%+\-]{1,64}@[A-Za-z0-9.\-]{1,120}\.[A-Za-z]{2,20}\z'){
+      $quotaAccount=[string]$snapshot.remoteIdentity.user
+     }
+     if(-not [string]::Equals($quotaAccount,$script:ownerQuotaAccount,[StringComparison]::OrdinalIgnoreCase)){
+      $script:ownerQuotaAccount=$quotaAccount
+      $script:ownerQuotaNextCheckUtc=[DateTime]::MinValue
+     }
      # Unlike old monolithic GUI, live Remote output is owned by Host.
      # Authenticated snapshots carry only fixed tool activity categories.
      # Apply on every snapshot, even when Host/Remote revisions are unchanged:
@@ -612,6 +668,17 @@ function Start-RdcOwnerGui {
       Start-DividerRecoveryFlash
      }
      Set-DividerFaultState ($toolFault -or $remoteFault)
+     # Software-only rendering follows the same sanitized snapshot. Quiet lease
+     # expiry is not a reconnect warning. A hard fault always wins.
+     if(!$gpuDivider){
+      $quiet=$script:ownerManagedMode -and $remoteLinkState -ceq 'Reconnecting' -and
+       [string]$remoteSnapshot.status -ceq 'Remote channel unconfirmed; awaiting new connectivity evidence'
+      $semantic=if($toolFault -or $remoteFault){'fault'}
+       elseif($remoteLinkState -in @('Connecting','AuthPending','Reconnecting') -and !$quiet){'warning'}
+       elseif($remoteLinkState -ceq 'Ready' -or $quiet){if($toolActivity -ne 'idle'){'working'}else{'idle'}}
+       else{'offline'}
+      Set-RdcSoftwareDividerVisual $semantic (($script:ownerLastToolFault -and !$toolFault) -or $recoveredLink)
+     }
      $script:ownerLastToolFault=$toolFault
      $script:ownerLastRemoteLinkState=$remoteLinkState
      # Read-only Host diagnostic tail is distinct from compact tool rows.
@@ -620,6 +687,8 @@ function Start-RdcOwnerGui {
      $script:ownerJournalOwnership=[string]$remoteSnapshot.ownership
      $script:ownerJournalToolActivity=[string]$remoteSnapshot.toolActivity
      $script:ownerJournalLastSnapshotUtc=[DateTime]::UtcNow
+     $completion=Get-Rc1OwnerCompletionKind ([string]$snapshot.remoteCompletionKind)
+     $script:ownerAttemptDiagnostics=if($script:ownerManagedMode){@($snapshot.remoteAttemptDiagnostics | Select-Object -First 30)}else{@()}
      $script:ownerRecentDiagnostics=@($remoteSnapshot.diagnostics |
        Where-Object{
         $v=[string]$_
@@ -654,7 +723,11 @@ function Start-RdcOwnerGui {
       $script:ownerLastLogCursor=$lineCursor
       $hasNewLog=$true
      }
-     if($hasNewLog){Render-CompactLog}
+     # Refit an unchanged startup header when its measured layout changes.
+     # Reuse the existing authenticated snapshot tick; no additional timer.
+     $headerLayoutChanged=($script:startupBlock -and -not $script:uiInteracting -and
+       -not $script:logRedrawFrozen -and $script:lastHeaderLayoutKey -cne $headerLog.BannerLayoutKey)
+     if($hasNewLog -or $headerLayoutChanged){Render-CompactLog}
      # The Remote store increments its own revision when the connection
      # state changes. Host event sequence is independent and may not move.
      $remoteRevision=[long]$remoteSnapshot.revision
@@ -683,11 +756,12 @@ function Start-RdcOwnerGui {
         [Drawing.Color]::LightCoral
        }elseif([string]$remoteSnapshot.state -ceq 'Disconnected'){[Drawing.Color]::Gray
        }else{[Drawing.Color]::Khaki}
-       $presentation=Get-Rc1OwnerConnectionText ([string]$remoteSnapshot.state) ([string]$remoteSnapshot.status) $false $toolActivity
+       $presentation=Get-Rc1OwnerConnectionText ([string]$remoteSnapshot.state) ([string]$remoteSnapshot.status) $false $toolActivity $completion
        if($presentation.Waiting){$color=[Drawing.Color]::PaleGreen}
+       if($presentation.CompletionFault){$color=[Drawing.Color]::LightCoral}
        $script:ownerLastSafePresentation=@{
         State=[string]$remoteSnapshot.state;Detail=[string]$remoteSnapshot.status
-        Observed=$false;Color=$color;Activity=$toolActivity
+        Observed=$false;Color=$color;Activity=$toolActivity;Completion=$completion
        }
        Set-State $presentation.Name $presentation.Detail $color
        $script:ownerLastUptimeText=''  # Timer owns the original runtime footer.
@@ -758,8 +832,8 @@ function Start-RdcOwnerGui {
         # Before the first real Host log line, retain a minimal truthful
         # fallback, including Adopted/read-only cases with no owned log.
         $script:startupBlock=[string]::Join($nl,@(
-         $safeArt,'','Remote Connection','',
-         'RDC Relay 1.6.0 RC1 / Desktop Commander 0.2.52','',
+         'Remote Connection','',
+         'RDC Relay 1.6.0 RC1 / Desktop Commander (latest)','',
          ((Get-RdcOwnerUiText 'owner.fallback.label.status' 'Status: ')+$safeDisplayState),
          ((Get-RdcOwnerUiText 'owner.fallback.label.user' '- User: ')+$(if($safeUser){$safeUser}else{Get-RdcOwnerUiText 'owner.fallback.value.notReported' 'not reported'})),
          ((Get-RdcOwnerUiText 'owner.fallback.label.deviceName' '- Device Name: ')+$(if($safeDeviceName){$safeDeviceName}else{Get-RdcOwnerUiText 'owner.fallback.value.notReported' 'not reported'})),
@@ -772,13 +846,15 @@ function Start-RdcOwnerGui {
        Render-CompactLog
       }
      }
+     $script:ownerDiagnosticSnapshot=New-RdcOwnerDiagnosticSnapshot $remoteSnapshot ([string]$snapshot.remoteMode) ([DateTime]::UtcNow) ([string]$snapshot.remoteStartupHeader) ($snapshot.quotaAccountEligible -is [bool] -and $snapshot.quotaAccountEligible)
      $script:ownerNextVerb='GET_EVENTS'
       # Show the exact existing About+Journal dialog after a verified
       # Host tray request. The sequence blocks repeats from every poll.
       $trayHelpSeq=[int]$snapshot.trayHelpSequence
       if($trayHelpSeq -gt 0 -and $trayHelpSeq -ne $script:ownerTrayHelpSeenSequence){
        $script:ownerTrayHelpSeenSequence=$trayHelpSeq
-       Show-RdcAbout
+       # Defer modal opening until this IPC reply is fully consumed.
+       [void]$form.BeginInvoke([Action]{if(!$form.IsDisposed -and !$script:ownerAboutOpen){Show-RdcAbout}})
       }
     }elseif([string]$reply.type -eq 'EVENT_BATCH'){
      $eventData=$reply.payload
@@ -822,6 +898,9 @@ function Start-RdcOwnerGui {
      $script:ownerNextVerb='GET_SNAPSHOT'
     }else{throw ('RC1_BAD_OR_DENIED_REPLY_'+[string]$reply.code)}
    }catch{
+    $script:ownerDiagnosticSnapshot=$null
+    $script:ownerQuotaAccount=''
+    $script:ownerQuotaNextCheckUtc=[DateTime]::MinValue
     $script:ownerNextVerb='GET_SNAPSHOT'
     $script:ownerLastSafePresentation=$null
     if($script:ownerRequestedNavigation){
@@ -856,6 +935,7 @@ function Start-RdcOwnerGui {
      $finish.Enabled=$false
      $reconnectItem.Enabled=$false
      Set-DividerWorkState $false
+     Set-RdcSoftwareDividerVisual 'warning'
      $script:ownerLastSafePresentation=$null
      Set-State (Get-RdcOwnerUiText 'owner.error.hostName' 'Связь с Host') (Get-RdcOwnerUiText 'owner.error.hostDetail' 'Состояние неизвестно; остановка недоступна') ([Drawing.Color]::Khaki)
     }
@@ -867,14 +947,21 @@ function Start-RdcOwnerGui {
   if($script:enableUpdateNotice){Update-RdcUpdateNoticePolling}
   # Poll only the private, short-lived official snapshot (no credential IO,
   # no network requests on the WinForms UI thread). Expired means unknown.
-  if([DateTime]::UtcNow -ge $script:ownerQuotaNextCheckUtc){
+  $quotaNow=[DateTime]::UtcNow
+  if($script:ownerQuotaAccount -and ($script:ownerLastSnapshotUtcTicks -le 0 -or
+     $quotaNow.Ticks -lt $script:ownerLastSnapshotUtcTicks -or
+     ($quotaNow.Ticks-$script:ownerLastSnapshotUtcTicks) -gt 50000000)){
+   $script:ownerQuotaAccount=''
+   $script:ownerQuotaNextCheckUtc=[DateTime]::MinValue
+  }
+  if($quotaNow -ge $script:ownerQuotaNextCheckUtc){
    $script:ownerQuotaNextCheckUtc=[DateTime]::UtcNow.AddSeconds(15)
    $quotaDisplayEnabled=Test-Rc1QuotaDisplayEnabled $script:ownerQuotaEnabledPath
    if($quotaAuthItem.Checked -ne $quotaDisplayEnabled){$quotaAuthItem.Checked=$quotaDisplayEnabled}
    $quotaPercent=$null
    # The quota validator remains invariant; only its verified numeric result is formatted.
    $quotaText=if($quotaDisplayEnabled){
-    [void](Get-Rc1QuotaStatus $script:ownerQuotaPath ([string]$script:accountEmail) ([DateTime]::UtcNow) -percentOut ([ref]$quotaPercent))
+    [void](Get-Rc1QuotaStatus $script:ownerQuotaPath ([string]$script:ownerQuotaAccount) $quotaNow -percentOut ([ref]$quotaPercent))
     if($null -ne $quotaPercent){
      (Get-RdcOwnerUiText 'gui.quota.value' 'Остаток вызовов: {percent}%').Replace(
       '{percent}',[string]$quotaPercent)

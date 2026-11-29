@@ -15,7 +15,7 @@ Check ($errors.Count -eq 0) 'production GUI source parses'
 foreach($name in @('Get-RdcOwnerDialogText','New-RdcOwnerAccountSwitchDialog',
  'New-RdcOwnerStopDialog','Show-RdcOwnerStopConfirmation',
  'New-RdcOwnerReconnectDialog','Show-RdcOwnerReconnectConfirmation',
- 'New-RdcOwnerHelpDialog','Show-RdcOwnerHelp')){
+ 'New-RdcOwnerHelpDialog','Show-RdcOwnerHelp','Get-RdcOwnerDiagnosticReport','Get-RdcOwnerWindowsVersion')){
  $fn=$ast.Find({param($n)
   $n -is [Management.Automation.Language.FunctionDefinitionAst] -and
   $n.Name -ceq $name
@@ -23,6 +23,21 @@ foreach($name in @('Get-RdcOwnerDialogText','New-RdcOwnerAccountSwitchDialog',
  if(-not $fn){throw ('MISSING_PRODUCTION_OWNER_DIALOG '+$name)}
  . ([scriptblock]::Create($fn.Extent.Text))
 }
+
+function Test-SystemIconImage($image,[Drawing.Icon]$icon){
+ if(!$image){return $false}
+ $expected=$icon.ToBitmap()
+ try{
+  if($image.Size -ne $expected.Size){return $false}
+  for($y=0;$y -lt $expected.Height;$y++){
+   for($x=0;$x -lt $expected.Width;$x++){
+    if($image.GetPixel($x,$y).ToArgb() -ne $expected.GetPixel($x,$y).ToArgb()){return $false}
+   }
+  }
+  return $true
+ }finally{$expected.Dispose()}
+}
+
 $stop=New-RdcOwnerStopDialog
 try{
  Check ($stop.Name -ceq 'rc1-stop-remote-confirmation' -and
@@ -42,7 +57,7 @@ try{
  $yes=@($buttons.Controls|Where-Object{$_.Name -ceq 'rc1-stop-remote-yes'})|Select-Object -First 1
  Check ($no -is [RdcModalButton] -and $yes -is [RdcModalButton]) 'Stop actions share main rounded button style'
  Check ($layout.RowCount -eq 2 -and $row.ColumnCount -eq 2 -and
-  $warning.Image.Width -eq 32 -and $warning.Image.Height -eq 32 -and
+  (Test-SystemIconImage $warning.Image ([Drawing.SystemIcons]::Warning)) -and
   -not $warning.TabStop) 'compact layout uses account-style standard warning icon'
  # Check the actual named content label, not the form caption.
  Check ($message.Text -ceq 'Остановить Remote?' -and $message.Font.Bold -and
@@ -85,10 +100,10 @@ try {
   # Compare actual pixel-color signatures to ensure the icon was not left
   # as the old standard blue Question system icon.
   Check ($warning.Name -ceq 'rc1-reconnect-remote-warning-icon' -and
-   $warning.Image.Width -eq 32 -and $warning.Image.Height -eq 32 -and
+   (Test-SystemIconImage $warning.Image ([Drawing.SystemIcons]::Warning)) -and
    $warning.AccessibleDescription -ceq 'Стандартный значок предупреждения.' -and
    -not $warning.TabStop -and
-   $warning.Image.GetPixel(16,16).ToArgb() -eq $expectedWarning.GetPixel(16,16).ToArgb()) 'Reconnect reuses actual Windows exclamation warning icon, not Question'
+   -not (Test-SystemIconImage $warning.Image ([Drawing.SystemIcons]::Question))) 'Reconnect reuses actual Windows exclamation warning icon, not Question'
  }finally{$expectedQuestion.Dispose();$expectedWarning.Dispose()}
  Check ($reconnect.BackColor.ToArgb() -eq ([Drawing.Color]::FromArgb(29,32,36)).ToArgb() -and
   $reconnect.Font.Name -ceq 'Segoe UI' -and $buttons.Controls.Count -eq 2) 'Reconnect dark palette and buttons match Stop'
@@ -118,7 +133,7 @@ try {
  $shortHeight=$shortHelp.ClientSize.Height
 }finally{$shortHelp.Dispose()}
 $realManaged='RDC Relay 1.6.0 RC1'+[Environment]::NewLine+[Environment]::NewLine+
- 'Host запускает Desktop Commander Remote 0.2.52.'+[Environment]::NewLine+[Environment]::NewLine+
+ 'Host запускает Desktop Commander Remote (latest).'+[Environment]::NewLine+[Environment]::NewLine+
  'Закрытие окна закрывает только GUI; Host и Remote продолжают работать.'+[Environment]::NewLine+
  'Повторное открытие через трей восстанавливает состояние и журнал.'+[Environment]::NewLine+
  'Статистику вызовов при необходимости можно подключить повторно в меню «Аккаунт».'+
@@ -155,7 +170,8 @@ try{
   $headerRow.Name -ceq 'rc1-help-heading-row' -and
   $headerRow.ColumnCount -eq 2) 'Help has clear header, reading area and footer'
  Check ($helpIcon.Name -ceq 'rc1-help-question-icon' -and
-  $helpIcon.Image.Width -eq 32 -and $helpIcon.Image.Height -eq 32 -and
+  (Test-SystemIconImage $helpIcon.Image ([Drawing.SystemIcons]::Question)) -and
+  $helpIcon.SizeMode -eq [Windows.Forms.PictureBoxSizeMode]::Zoom -and
   $helpIcon.AccessibleDescription -ceq 'Стандартный значок вопроса.' -and
   -not $helpIcon.TabStop) 'Help header has standard circled question-mark icon'
  Check ($body.BackColor.ToArgb() -eq $help.BackColor.ToArgb() -and
@@ -267,13 +283,15 @@ if($helpHandler){
  $nl=[Environment]::NewLine
  $appVersion='1.6.0 RC1'
  $script:capturedHelp=''
- function Show-RdcOwnerHelp {param([string]$content)
+ function Show-RdcOwnerHelp {param([string]$content,[string]$copyReport)
   $script:capturedHelp=$content
+  $script:capturedExport=$copyReport
   return [Windows.Forms.DialogResult]::OK
  }
  Show-RdcAbout
-  Check ($script:capturedHelp.Contains('Host запускает Desktop Commander Remote 0.2.52.') -and
-   $script:capturedHelp.Contains('PID Remote: —')) 'existing managed-Host Help content and diagnostics preserved'
+  Check ($script:capturedHelp.Contains('PID Remote: Неизвестно') -and
+   $script:capturedExport.Contains('Версия RDC Relay: 1.6.0 RC1') -and
+   -not $script:capturedExport.Contains('PID Remote:')) 'About reports unknown without a fresh authenticated snapshot; PID local only'
 }
 Write-Output ('RC1_OWNER_STOP_HELP_DIALOGS_PASS='+$pass+' FAIL='+$fail)
 if($fail){exit 1}

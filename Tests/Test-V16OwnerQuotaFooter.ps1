@@ -74,10 +74,9 @@ Check ($layout.Contains('$script:ownerVersionIntroTimer.Interval=25') -and
  $layout.Contains('$hintVersion.Margin = New-Object Windows.Forms.Padding(0,$(if($OwnerGui){2}else{6}),0,0)') -and
  $layout.Contains('$to=$accountInfo.ForeColor') -and
  $layout.Contains('$hintVersion.ForeColor=$accountInfo.ForeColor')) 'version matches owner footer typography, color and adjusted baseline, including fade completion'
- Check ($layout.Contains("'PID Remote: ' + "+'$helpPid') -and
- $layout.Contains('$script:ownerRemotePid') -and
- $layout.Contains('Закрытие окна закрывает только GUI') -and
- -not $layout.Contains('Host запускает Desktop Commander Remote 0.2.52 в отдельной проверяемой Windows Job.')) 'About explains lifecycle in plain language and shows current Remote PID last'
+ Check ($layout.Contains("Label='PID Remote';Value="+'$helpPid' + ";Tone='neutral';Export="+'$false') -and
+ $layout.Contains('Show-RdcOwnerHelp $report.Display $report.Export') -and
+ $layout.Contains('Export=$export;Display=$display;Rows=$rows')) 'About keeps PID local and exports separate diagnostic text'
  Check ($layout.Contains('if(-not $OwnerGui){[void]$accountMenu.Items.Add($verifyDeviceItem)}') -and
  $layout.Contains('if($OwnerGui){[void]$accountMenu.Items.Add($quotaAuthItem)}')) 'RC1 hides redundant device verification and retains managed quota display toggle'
  $hostRuntime=[IO.File]::ReadAllText((Join-Path $source 'RdcOwnerRuntime.cs'),[Text.Encoding]::UTF8)

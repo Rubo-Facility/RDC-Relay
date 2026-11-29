@@ -94,7 +94,7 @@ public static class RdcHelpButtonMouseTest {
 }
 foreach($name in @('Get-RdcOwnerDialogText','Get-RdcOwnerJournalText','Write-RdcOwnerJournalTxtFile',
  'Save-RdcOwnerJournalTxt','New-RdcOwnerJournalDialog',
- 'Show-RdcOwnerJournal','New-RdcOwnerHelpDialog')){
+ 'Show-RdcOwnerJournal','New-RdcOwnerHelpDialog','New-RdcOwnerDiagnosticSnapshot','Get-RdcOwnerDiagnosticReport','Get-RdcOwnerWindowsVersion','Update-RdcOwnerHelpDiagnostics')){
  $fn=$ast.Find({param($n)
   $n -is [Management.Automation.Language.FunctionDefinitionAst] -and
   $n.Name -ceq $name
@@ -480,27 +480,74 @@ $aboutFn=$ast.Find({param($node)
 },$true)
 if(-not $aboutFn){throw 'OWNER_ABOUT_RENDERER_NOT_FOUND'}
 . ([scriptblock]::Create($aboutFn.Extent.Text))
-function Show-RdcOwnerHelp([string]$content){$script:capturedHelp=$content}
+function Show-RdcOwnerHelp([string]$content,[string]$copyReport,$rows){$script:capturedHelp=$content;$script:capturedExport=$copyReport;$script:capturedRows=$rows}
 $nl=[Environment]::NewLine;$appVersion='1.6.0'
-$script:ownerRemotePid=0;$script:ownerObservedMode=$false;$script:ownerManagedMode=$true
-$script:capturedHelp=''
+$now=[DateTime]::UtcNow
+$fixture=@{state='Ready';ownership='Owned';processAlive='observed_alive';transportReady='MANAGED_READY';authState='unavailable';toolActivity='idle';processPid=17531;lastToolSuccessUtcTicks=$now.AddSeconds(-2).Ticks;status='SECRET_SENTINEL';deviceId='PRIVATE_SENTINEL'}
+$script:ownerDiagnosticSnapshot=New-RdcOwnerDiagnosticSnapshot $fixture 'MANAGED_OWNER_RC1' $now '   - Version: 0.3.4'
 Show-RdcAbout
-Check ($script:capturedHelp.Contains('Host starts Desktop Commander Remote 0.2.52.') -and
- $script:capturedHelp.Contains('Closing the window closes only the GUI') -and
- $script:capturedHelp.Contains('PID Remote:')) 'English managed-mode About preserves correct Host/Remote lifecycle'
-$script:ownerObservedMode=$true;$script:ownerManagedMode=$false
+Check ($script:capturedHelp.Contains('PID Remote: 17531') -and
+ $script:capturedExport.Contains('Remote version: 0.3.4') -and
+ $script:capturedExport.Contains('Connection: Connected') -and
+ $script:capturedExport.Contains('Authorization: Confirmed') -and
+ $script:capturedExport -notmatch '17531|SECRET_SENTINEL|PRIVATE_SENTINEL|PID Remote:') 'English diagnostics report only bounded safe fields, actual startup version, PID local'
+$copyHelp=New-RdcOwnerHelpDialog $script:capturedHelp $script:capturedExport $script:capturedRows
+try{
+ $copy=$copyHelp.Controls.Find('rc1-help-copy-report',$true)[0]
+ Check ($copy.Text -ceq 'Copy report' -and $copy.Tag -ceq $script:capturedExport -and $copy.DialogResult -eq [Windows.Forms.DialogResult]::None) 'explicit Copy report uses only export snapshot, not displayed PID or journal'
+ $copyHelp.PerformLayout()
+ $layout=$copyHelp.Controls['rc1-help-layout'];$layout.PerformLayout()
+ $footer=$layout.GetControlFromPosition(0,2);$footer.PerformLayout()
+ $journal=$footer.GetControlFromPosition(0,0);$close=$footer.GetControlFromPosition(2,0)
+ $frame=$layout.GetControlFromPosition(0,1);$frame.PerformLayout()
+ $grid=$frame.GetControlFromPosition(0,1);$grid.PerformLayout()
+ Check ($grid.ColumnCount -eq 2 -and $grid.RowCount -eq 11 -and $grid.GetControlFromPosition(1,8).TextAlign -eq [Drawing.ContentAlignment]::MiddleRight -and $grid.GetControlFromPosition(1,8).Text -ceq 'Confirmed') 'diagnostic rows right aligned and auth shown explicitly'
+ Check ($footer.ColumnCount -eq 3 -and $journal.Right -le $copy.Left -and ($copy.Left-$journal.Right) -le 18 -and $copy.Right -le $close.Left -and $close.Right -le $footer.ClientSize.Width -and $copyHelp.AcceptButton -eq $close) 'all three diagnostic dialog actions fit without overlap; Close stays default'
+ Check ($frame.GetControlFromPosition(0,0).Height -eq 1 -and $frame.GetControlFromPosition(0,2).Height -eq 1 -and $grid.BackColor.ToArgb() -eq [Drawing.Color]::FromArgb(18,20,23).ToArgb()) 'dark diagnostic surface bracketed by two thin rails'
+ $heights=@($grid.GetRowHeights())
+ Check (@($heights|Select-Object -Unique).Count -eq 1) 'all diagnostic row heights exactly equal'
+ # Show the real fixture offscreen so handle creation, font autoscaling,
+ # Load and Shown all run. Test real child rectangles and native scroll bits.
+ $copyHelp.StartPosition='Manual'
+ $copyHelp.Location=[Drawing.Point]::new(-10000,-10000)
+ $copyHelp.Show()
+ [Windows.Forms.Application]::DoEvents()
+ $baseFont=$copyHelp.Font
+ foreach($points in @(10,12,15,20,10)){
+  $font=[Drawing.Font]::new('Segoe UI',$points)
+  try{
+   $copyHelp.Font=$font
+   $copyHelp.PerformLayout();$layout.PerformLayout();$frame.PerformLayout();$grid.PerformLayout()
+   [Windows.Forms.Application]::DoEvents()
+   $pitch=$grid.GetControlFromPosition(0,0).Height
+   $top=$grid.GetControlFromPosition(0,0).Top
+   $bottom=$grid.ClientSize.Height-$grid.GetControlFromPosition(0,($grid.RowCount-1)).Bottom
+   $ok=$pitch -ge $grid.Font.Height+4
+   for($i=0;$i -lt $grid.RowCount;$i++){
+    $l=$grid.GetControlFromPosition(0,$i);$v=$grid.GetControlFromPosition(1,$i)
+    $ok=$ok -and $l.Height -eq $pitch -and $v.Height -eq $pitch -and $l.Top -eq ($top+$i*$pitch) -and $v.Top -eq $l.Top -and $l.Bottom -le $grid.ClientSize.Height -and $v.Bottom -le $grid.ClientSize.Height
+   }
+   Check ($ok -and $top -eq $bottom -and $top -ge 8 -and $grid.Bottom -le $frame.ClientSize.Height -and $footer.Bottom -le $layout.ClientSize.Height) ('all rows fit with exact symmetric gutters at font '+$points+' (top='+$top+' bottom='+$bottom+')')
+   Check (!$copyHelp.AutoScroll -and !$layout.AutoScroll -and !$frame.AutoScroll -and !$grid.AutoScroll -and !$grid.VerticalScroll.Visible -and !$grid.HorizontalScroll.Visible) ('no diagnostic scrolling at font '+$points)
+  }finally{$copyHelp.Font=$baseFont;$font.Dispose()}
+ }
+ $copyHelp.Hide()
+ $fixture.state='Reconnecting';$fixture.status='Remote channel unconfirmed; awaiting new connectivity evidence';$fixture.transportReady='not_connected';$fixture.toolActivity='hold'
+ $next=Get-RdcOwnerDiagnosticReport (New-RdcOwnerDiagnosticSnapshot $fixture 'MANAGED_OWNER_RC1' ([DateTime]::UtcNow) '   - Version: 0.3.4' $true) '1.6.0' 'Windows 11 25H2 (26200.9974)' $false ([DateTime]::UtcNow)
+ Update-RdcOwnerHelpDiagnostics $copyHelp $next
+ Check ($grid.GetControlFromPosition(1,7).Text -ceq 'Connected' -and $grid.GetControlFromPosition(1,8).Text -ceq 'Confirmed' -and $copy.Tag -ceq $next.Export) 'live update preserves quiet state and refreshes exact copy payload'
+ $fixture.state='Ready';$fixture.status='SECRET_SENTINEL';$fixture.transportReady='MANAGED_READY';$fixture.toolActivity='idle'
+ $expired=Get-RdcOwnerDiagnosticReport $null '1.6.0' '' $false ([DateTime]::UtcNow)
+ Update-RdcOwnerHelpDiagnostics $copyHelp $expired
+ Check ($grid.GetControlFromPosition(1,7).Text -ceq 'Unknown' -and $copy.Tag -ceq $expired.Export -and !$copy.Tag.Contains('17531')) 'open dialog drops stale evidence and copy updates together'
+}finally{$copyHelp.Dispose()}
+$script:ownerDiagnosticSnapshot.Received=$now.AddMinutes(-1)
 Show-RdcAbout
-Check ($script:capturedHelp.Contains('An existing Desktop Commander Remote is running.') -and
- $script:capturedHelp.Contains('does not disconnect a previously started Remote')) 'English observed About preserves no-control/no-disconnect semantics'
-$script:ownerObservedMode=$false;$script:ownerManagedMode=$false
-Show-RdcAbout
-Check ($script:capturedHelp.Contains('Test mode: Desktop Commander Remote is not connected.') -and
- -not $script:capturedHelp.Contains('Host starts Desktop Commander Remote')) 'English fake-only About does not claim actual Remote startup'
+Check ($script:capturedExport.Contains('Connection: Unknown') -and $script:capturedHelp.Contains('PID Remote: Unknown')) 'stale snapshot is not current evidence'
 $script:ownerUiTexts=[RdcUiLanguage]::LoadResources((Join-Path (Split-Path -Parent $PSScriptRoot) 'Source'),'ru-RU')
-$script:ownerManagedMode=$true
+$script:ownerDiagnosticSnapshot=New-RdcOwnerDiagnosticSnapshot $fixture 'MANAGED_OWNER_RC1' ([DateTime]::UtcNow) '   - Version: 0.3.4'
 Show-RdcAbout
-Check ($script:capturedHelp.Contains('Host запускает Desktop Commander Remote 0.2.52.') -and
- $script:capturedHelp.Contains('Закрытие окна закрывает только GUI')) 'Russian About retains original approved Owner copy'
+Check ($script:capturedExport.Contains('Соединение: Подключён') -and $script:capturedHelp.Contains('PID Remote: 17531')) 'Russian diagnostics localized and local PID preserved'
 $OwnerGui=$false
 Write-Output ('RC1_HELP_JOURNAL_ROUTE_PASS='+$pass+' FAIL='+$fail)
 if($fail){exit 1}

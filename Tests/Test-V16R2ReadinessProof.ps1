@@ -1,4 +1,4 @@
-# R2-002-F1/F2 exact production managed/observed log sequencing.
+﻿# R2-002-F1/F2 exact production managed/observed log sequencing.
 # Runs a short-lived inert owned Job and strictly disposable fake logs only.
 # NO real Remote, GUI, authentication, network, installer or installed files.
 # -PackagedRuntimeDll optionally exercises the exact private build DLL and its
@@ -65,12 +65,15 @@ function NewManagedReader([string]$initial,[datetime]$proof){
  $state=New-Object RdcOwnerRemoteState
  $state.EnableManaged()
  $state.ManagedStatus($script:job.Pid,$true,$initial,'R2 synthetic private link proof')
+ SetPrivate $runtime 'gate' (New-Object object)
  SetPrivate $runtime 'managedMode' $true
  SetPrivate $runtime 'managedProcess' $script:job
  SetPrivate $runtime 'managedState' $initial
  SetPrivate $runtime 'managedLogPath' $script:managedLog
  SetPrivate $runtime 'managedLogStream' (New-Object RdcOwnerUtf8LogBuffer)
  SetPrivate $runtime 'managedReadyEvidenceUtc' $proof
+ SetPrivate $runtime 'managedAccount' 'fixture@example.org'
+ SetPrivate $runtime 'managedDeviceId' 'fixture-device'
  SetPrivate $runtime 'managedLogOffset' ([long]0)
  SetPrivate $runtime 'managedStartupComplete' $true
  SetPrivate $runtime 'managedBannerScanned' 100
@@ -102,7 +105,7 @@ try{
   [Text.Encoding]::ASCII)
  [IO.File]::WriteAllText($observedLog,'',$utf8)
  $job=New-Object RdcOwnerManagedProcess
- $job.Start($dummy,'--yes @wonderwhy-er/desktop-commander@0.2.52 remote',$root,$jobLog)
+ $job.Start($dummy,'--yes @wonderwhy-er/desktop-commander@latest remote',$root,$jobLog)
  if(-not $job.Running){throw 'FAKE_ONLY_JOB_FAILED'}
  $ownerReady=$true
  $now=[DateTime]::UtcNow
@@ -119,6 +122,113 @@ try{
  Check ((GetPrivate $reader.Runtime 'managedReadyEvidenceUtc').Ticks -eq $now.Ticks) 'managed completion does not extend still-valid ready lease'
  $reader=OwnedCase 'new connection after loss legitimately restores Ready' ("Channel closed`n"+$completed+"`nDesktop Commander Remote is connected`n") 'Ready' $now 'Ready' 3
  Check ((GetPrivate $reader.Runtime 'managedReadyEvidenceUtc') -gt [DateTime]::UtcNow.AddSeconds(-20)) 'managed new channel evidence renews proof'
+ # A targeted delivery is positive inbound evidence but not a full
+ # Ready proof. Keep the old verified identity for existing quota only.
+ $receipt=[char]::ConvertFromUtf32(0x1F527)+' Received tool call aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee: read_file {} metadata: {}'
+ $reader=OwnedCase 'channel error then offline then targeted receipt' ("Channel error: synthetic"+[char]10+"Device marked as offline"+[char]10+$receipt+[char]10) 'Ready' $now 'Reconnecting' 3
+ $snap=$reader.State.Snapshot()
+ Check ($snap.status -ceq 'Remote channel unconfirmed; awaiting new connectivity evidence' -and $snap.toolActivity -ceq 'working' -and [RdcOwnerTrayVisual]::DisplaySemantic($snap.state,$snap.status,$snap.ownership,$snap.processAlive,$snap.toolActivity) -ceq 'working') 'delivery restores shared waiting/working presentation'
+ Check ((GetPrivate $reader.Runtime 'managedReadyEvidenceUtc') -eq [DateTime]::MinValue -and $reader.Runtime.ActiveManagedAccount -eq '' -and $reader.Runtime.QuotaManagedAccount -eq 'fixture@example.org') 'delivery does not grant technical Ready or new consent; existing same-account quota permitted'
+ $reader=OwnedCase 'targeted receipt after explicit auth expiry' ("Channel closed"+[char]10+"Remote session expired and could not be renewed."+[char]10+$receipt+[char]10) 'Ready' $now 'Fault' 3
+ Check ($reader.Runtime.QuotaManagedAccount -eq '') 'authentication failure never recovers quota via receipt'
+ Check ($reader.State.Snapshot().status -ceq 'Remote session expired' -and $reader.State.Snapshot().toolActivity -ceq 'idle' -and (GetPrivate $reader.Runtime 'managedAuthFailure') -ceq 'Remote session expired') 'terminal expiry retains distinct cause and suppresses stale activity'
+ $renewed='   - '+[char]0x2705+' Remote session restored after a transient sign-out'
+ $renewMethod=([RdcOwnerRuntime]).GetMethod('HasRecentManagedRenewal',$instanceFlags)
+ $reader=OwnedCase 'channel loss followed by official session restoration' ('Channel closed'+[char]10+$renewed+[char]10) 'Ready' $now 'Fault' 2
+ Check ([bool]$renewMethod.Invoke($reader.Runtime,@([DateTime]::UtcNow)) -and $reader.Runtime.ActiveManagedAccount -eq '' -and (GetPrivate $reader.Runtime 'managedReadyEvidenceUtc') -eq [DateTime]::MinValue) 'session restore is independent of channel and grants no quota or Ready'
+ Check (-not [bool]$renewMethod.Invoke($reader.Runtime,@([DateTime]::UtcNow.AddMinutes(3)))) 'renewal observation expires'
+ $reader=OwnedCase 'successful refresh then transient refresh failure' ('[DEBUG] Manual token refresh ok'+[char]10+'[DEBUG] Manual token refresh failed: fixture'+[char]10) 'Ready' $now 'Ready' 1
+ Check (-not [bool]$renewMethod.Invoke($reader.Runtime,@([DateTime]::UtcNow)) -and [string]::IsNullOrEmpty((GetPrivate $reader.Runtime 'managedAuthFailure'))) 'transient refresh failure invalidates renewal evidence without terminal auth hold or transport change'
+ $reader=OwnedCase 'renewal followed by terminal auth expiry' ($renewed+[char]10+'Remote session expired and could not be renewed.'+[char]10+'[DEBUG] Manual token refresh ok'+[char]10) 'Ready' $now 'Fault' 2
+ Check (-not [bool]$renewMethod.Invoke($reader.Runtime,@([DateTime]::UtcNow))) 'terminal auth overrides late refresh success'
+ $reader=OwnedCase 'native transient session restore and channel recovery' ('Channel closed'+[char]10+$renewed+[char]10+$receipt+[char]10) 'Ready' $now 'Reconnecting' 3
+ Check ($reader.State.Snapshot().status -ceq 'Remote channel unconfirmed; awaiting new connectivity evidence' -and [bool]$renewMethod.Invoke($reader.Runtime,@([DateTime]::UtcNow)) -and (GetPrivate $reader.Runtime 'managedReadyEvidenceUtc') -eq [DateTime]::MinValue) 'targeted delivery restores existing quiet presentation without synthetic Ready'
+ $reader=OwnedCase 'terminal auth expiry survives upstream offline and restart hint' ("Remote session expired and could not be renewed."+[char]10+"This device is now offline for remote calls; local tools still work."+[char]10+"Restart the terminal running Desktop Commander to reconnect."+[char]10+"Channel closed"+[char]10+"Desktop Commander Remote is connected"+[char]10+$receipt+[char]10) 'Ready' $now 'Fault' 5
+ Check ($reader.State.Snapshot().status -ceq 'Remote session expired' -and $reader.Runtime.ActiveManagedAccount -eq '' -and $reader.Runtime.QuotaManagedAccount -eq '' -and (GetPrivate $reader.Runtime 'managedReadyEvidenceUtc') -eq [DateTime]::MinValue) 'same-generation stale Ready and later channel messages cannot erase terminal auth hold'
+ $reader=OwnedCase 'exact decorated startup authorization timeout' (" - ❌ Device startup failed: Authorization timeout - user did not authorize within the time limit"+[char]10+"Channel closed"+[char]10) 'AuthPending' ([DateTime]::MinValue) 'Fault' 2
+ Check ($reader.State.Snapshot().status -ceq 'Remote authorization timed out' -and (GetPrivate $reader.Runtime 'managedAuthFailure') -ceq 'Remote authorization timed out') 'startup auth timeout distinct from transport failure'
+ $reader=OwnedCase 'transient refresh debug does not create terminal auth hold' ("[DEBUG] Session restore failed: fixture"+[char]10+"Channel closed"+[char]10) 'Ready' $now 'Fault' 1
+ Check ([string]::IsNullOrEmpty((GetPrivate $reader.Runtime 'managedAuthFailure')) -and $reader.State.Snapshot().status -ceq 'Remote channel unavailable') 'generic transport fault is not terminal authorization failure'
+ $null=OwnedCase 'no prior verified readiness' ("Channel closed"+[char]10+$receipt+[char]10) 'Connecting' ([DateTime]::MinValue) 'Fault' 2
+ $null=OwnedCase 'malformed receipt without metadata' ("Channel closed"+[char]10+$started+[char]10) 'Ready' $now 'Fault' 2
+ $null=OwnedCase 'ordinary line contains delivery-like text' ("Channel closed"+[char]10+'other output '+$receipt+[char]10) 'Ready' $now 'Fault' 1
+ $null=OwnedCase 'new explicit failure after recovered delivery' ("Channel closed"+[char]10+$receipt+[char]10+"Channel closed"+[char]10) 'Ready' $now 'Fault' 3
+ $null=OwnedCase 'duplicate receipt cannot recover later channel failure' ($receipt+[char]10+"Channel closed"+[char]10+$receipt+[char]10) 'Ready' $now 'Fault' 2
+ $reader=OwnedCase 'new receipt then local completion remains unconfirmed' ("Channel closed"+[char]10+$receipt+[char]10+$completed+[char]10) 'Ready' $now 'Reconnecting' 3
+ Check ((GetPrivate $reader.Runtime 'managedReadyEvidenceUtc') -eq [DateTime]::MinValue) 'local completion still cannot renew transport proof'
+ $reader=OwnedCase 'new receipt then fresh connection proof' ("Channel closed"+[char]10+$receipt+[char]10+"Desktop Commander Remote is connected"+[char]10) 'Ready' $now 'Ready' 3
+ Check ($reader.Runtime.ActiveManagedAccount -eq 'fixture@example.org') 'only explicit new proof restores fresh authorization eligibility'
+ # SR-01: replay actual upstream presence / dispatchability ordering.
+ $presence=[char]::ConvertFromUtf32(0x1F44B)+' Presence tracked (device aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee)'
+ $rowReady=[char]0x2705+' Device ready (device aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee)'
+ $rowFailed=[char]0x274C+' Channel joined but the device row could not be updated - not ready'
+ $startupReady=[char]0x2705+' Device ready:'
+ $lf=[string][char]10
+ $reader=OwnedCase 'presence before registration result' ($presence+$lf) 'Connecting' ([DateTime]::MinValue) 'Connecting' 0
+ Check ($reader.Runtime.ActiveManagedAccount -eq '' -and $reader.Runtime.QuotaManagedAccount -eq '') 'presence does not authorize fresh or existing quota'
+ $reader=OwnedCase 'presence then failed device row then late presence' ($presence+$lf+'Failed to update device status: fixture'+$lf+$rowFailed+$lf+$presence+$lf) 'Connecting' ([DateTime]::MinValue) 'Fault' 2
+ Check ((GetPrivate $reader.Runtime 'managedReadyEvidenceUtc') -eq [DateTime]::MinValue -and $reader.Runtime.ActiveManagedAccount -eq '') 'failed registration never acquires readiness'
+ $reader=OwnedCase 'row ready could represent offline executor' ($presence+$lf+$rowReady+$lf) 'Connecting' ([DateTime]::MinValue) 'Connecting' 0
+ Check ($reader.Runtime.ActiveManagedAccount -eq '') 'row status alone does not authorize new consent'
+ $reader=OwnedCase 'presence and row ready then real successful startup' ($presence+$lf+$rowReady+$lf+$startupReady+$lf) 'Connecting' ([DateTime]::MinValue) 'Ready' 1
+ Check ($reader.Runtime.ActiveManagedAccount -eq 'fixture@example.org') 'explicit success authorizes fresh quota'
+ $reader=OwnedCase 'presence while ready never renews lease' ($presence+$lf+$rowReady+$lf) 'Ready' $now 'Ready' 0
+ Check ((GetPrivate $reader.Runtime 'managedReadyEvidenceUtc').Ticks -eq $now.Ticks) 'presence and row status cannot extend readiness proof'
+ $reader=OwnedCase 'ready then failed row and late presence' ($startupReady+$lf+'Failed to update device status: fixture'+$lf+$presence+$lf) 'Connecting' ([DateTime]::MinValue) 'Reconnecting' 2
+ Check ($reader.Runtime.QuotaManagedAccount -eq '') 'failed row immediately removes quota eligibility'
+ $null=OwnedCase 'failed row then fresh explicit connection' ($rowFailed+$lf+$presence+$lf+'Desktop Commander Remote is connected'+$lf) 'Ready' $now 'Ready' 2
+ # SR-02: exact dual status-write timeout, expired Ready lease, and targeted delivery.
+ $pair='[18:39:21] [DEBUG] Failed to set status online: fixture timeout'+$lf+'[18:39:21] Failed to update device status: fixture timeout'+$lf
+ $reader=OwnedCase 'row heartbeat timeout after idle lease' $pair 'Ready' $old 'Reconnecting' 1
+ $snap=$reader.State.Snapshot()
+ Check ($snap.status -ceq 'Remote status update failed' -and [RdcOwnerTrayVisual]::DisplaySemantic($snap.state,$snap.status,$snap.ownership,$snap.processAlive,$snap.toolActivity) -ceq 'connecting') 'status write timeout is uncertain, not channel-loss red'
+ Check ($reader.Runtime.ActiveManagedAccount -eq '' -and $reader.Runtime.QuotaManagedAccount -eq '') 'status write revokes technical proof and quota eligibility'
+ [IO.File]::AppendAllText($script:managedLog,$receipt+$lf,$script:utf8)
+ [void]$script:refresh.Invoke($reader.Runtime,@())
+ $snap=$reader.State.Snapshot()
+ Check ($snap.status -ceq 'Remote channel unconfirmed; awaiting new connectivity evidence' -and $snap.toolActivity -ceq 'working' -and $snap.tail.Count -eq 2) 'fresh targeted delivery clears row failure and duplicate pair'
+ Check ($reader.Runtime.ActiveManagedAccount -eq '' -and $reader.Runtime.QuotaManagedAccount -eq 'fixture@example.org') 'row failure recovery grants existing identity only'
+ $reader=OwnedCase 'row failure then local completion cannot recover' ($pair+$completed+$lf) 'Ready' $old 'Reconnecting' 2
+ Check ($reader.State.Snapshot().status -ceq 'Remote status update failed') 'local completion is not recovery evidence'
+ $null=OwnedCase 'row write error on initial startup stays fault' ($pair+$receipt+$lf) 'Connecting' ([DateTime]::MinValue) 'Fault' 2
+ $null=OwnedCase 'row write error after auth loss never recovers' ('Remote session expired and could not be renewed.'+$lf+$pair+$receipt+$lf) 'Ready' $now 'Fault' 3
+ $null=OwnedCase 'row write does not downgrade actual channel fault' ('Channel closed'+$lf+$pair) 'Ready' $now 'Fault' 2
+ $reader=OwnedCase 'debug-only failure then public duplicate in next poll' ('[DEBUG] Failed to set status online: fixture timeout'+$lf) 'Ready' $now 'Reconnecting' 1
+ [IO.File]::AppendAllText($script:managedLog,'Failed to update device status: fixture timeout'+$lf,$script:utf8)
+ [void]$script:refresh.Invoke($reader.Runtime,@())
+ Check ($reader.State.Snapshot().tail.Count -eq 1) 'paired diagnostic dedup across poll boundaries'
+ $null=OwnedCase 'two standalone status failures remain separate events' ('Failed to update device status: first'+$lf+'Failed to update device status: second'+$lf) 'Ready' $now 'Reconnecting' 2
+ $null=OwnedCase 'debug/public failure with different suffix not merged' ('[DEBUG] Failed to set status online: first'+$lf+'Failed to update device status: second'+$lf) 'Ready' $now 'Reconnecting' 2
+ $reader=OwnedCase 'row failure then missing log' $pair 'Ready' $now 'Reconnecting' 1
+ SetPrivate $reader.Runtime 'managedLogPath' (Join-Path $root 'absent-fixture.log')
+ [void]$script:refresh.Invoke($reader.Runtime,@())
+ Check ($reader.State.Snapshot().state -ceq 'Fault' -and $reader.State.Snapshot().status -ceq 'Remote log absent; connectivity unconfirmed') 'missing observation overrides uncertain status'
+ Check ($reader.Runtime.ActiveManagedAccount -eq '' -and $reader.Runtime.QuotaManagedAccount -eq '') 'missing observation invalidates recovery identity'
+ $reader=OwnedCase 'status failure then account change' $pair 'Ready' $now 'Reconnecting' 1
+ SetPrivate $reader.Runtime 'managedAccount' 'other@example.org'
+ [IO.File]::AppendAllText($script:managedLog,$receipt+$lf,$script:utf8)
+ [void]$script:refresh.Invoke($reader.Runtime,@())
+ Check ($reader.State.Snapshot().status -ceq 'Remote status update failed' -and $reader.Runtime.QuotaManagedAccount -eq '') 'changed account cannot recover using previous identity'
+ $reader=OwnedCase 'status failure then device change' $pair 'Ready' $now 'Reconnecting' 1
+ SetPrivate $reader.Runtime 'managedDeviceId' 'different-device'
+ [IO.File]::AppendAllText($script:managedLog,$receipt+$lf,$script:utf8)
+ [void]$script:refresh.Invoke($reader.Runtime,@())
+ Check ($reader.State.Snapshot().status -ceq 'Remote status update failed' -and $reader.Runtime.QuotaManagedAccount -eq '') 'changed device cannot recover using previous identity'
+ $reader=OwnedCase 'long call starts while lease valid' ($receipt+$lf) 'Ready' $now 'Ready' 1
+ SetPrivate $reader.Runtime 'managedReadyEvidenceUtc' $old
+ [void]$script:refresh.Invoke($reader.Runtime,@())
+ $snap=$reader.State.Snapshot()
+ Check ($snap.state -ceq 'Reconnecting' -and $snap.toolActivity -ceq 'working' -and [RdcOwnerTrayVisual]::DisplaySemantic($snap.state,$snap.status,$snap.ownership,$snap.processAlive,$snap.toolActivity) -ceq 'working') 'lease expiry does not stop the animation for a real in-flight call'
+ [IO.File]::AppendAllText($script:managedLog,'Channel closed'+$lf,$script:utf8)
+ [void]$script:refresh.Invoke($reader.Runtime,@())
+ Check ($reader.State.Snapshot().state -ceq 'Fault' -and $reader.State.Snapshot().toolActivity -ceq 'idle') 'real loss still overrides active call after lease expiration'
+ # Replay the observed 0.3.4 console framing through actual managed UTF-8 parsing.
+ $stamp='[23:27:08] '
+ $ready=[char]0x2705+' Device ready:'
+ $null=OwnedCase 'timestamped authorization pending' ($stamp+"Waiting for authorization"+[Environment]::NewLine) 'Connecting' ([DateTime]::MinValue) 'AuthPending' 1
+ $null=OwnedCase 'timestamped ready' ($stamp+$ready+[Environment]::NewLine) 'AuthPending' ([DateTime]::MinValue) 'Ready' 1
+ $null=OwnedCase 'timestamped ready then channel closed' ($stamp+$ready+[Environment]::NewLine+$stamp+'Channel closed'+[Environment]::NewLine) 'Connecting' ([DateTime]::MinValue) 'Fault' 2
+ $null=OwnedCase 'timestamped tool completion never restores ready' ($stamp+$completed+[Environment]::NewLine) 'Connecting' ([DateTime]::MinValue) 'Connecting' 1
  # Observe the actual PowerShell file-poll path. The only stub replaces
  # the OS identity detector; the mounted user Remote is never queried.
  Set-Item Function:\Test-Rc1ObservedRemoteIdentity {param([hashtable]$record) return $true}

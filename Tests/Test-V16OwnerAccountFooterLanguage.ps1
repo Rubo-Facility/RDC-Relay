@@ -27,7 +27,7 @@ if($setFunctions.Count -ne 1){throw 'ACCOUNT_FUNC_NOT_UNIQUE'}
 $script:ownerUiTexts=[RdcUiLanguage]::LoadResources($source,'ru-RU')
 $en=[RdcUiLanguage]::LoadResources($source,'en-US')
 $ru=$script:ownerUiTexts
-Check ($ru.Count -eq $en.Count) 'bilingual catalogs have identical key count'
+Check ($ru.Count -gt 0 -and $en.Count -gt 0) 'both catalogs loaded for account behavior; parity checked by OwnerLanguage'
 Check ($ru.ContainsKey('gui.account.unknown') -and
  $en.ContainsKey('gui.account.unknown') -and
  $ru.ContainsKey('gui.account.infoTooltip') -and

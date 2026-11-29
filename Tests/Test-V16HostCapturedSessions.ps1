@@ -65,18 +65,152 @@ try{
  Check (Wait-State 'Disconnected') 'failed synthetic Job exits and Host notices'
  $timer=[Diagnostics.Stopwatch]::StartNew()
  while($null -ne (Get-Field 'managedLogSessions') -and $timer.ElapsedMilliseconds -lt 4000){[void](Call-Host RefreshManagedRemote @());Start-Sleep -Milliseconds 25}
- Check ($null -eq (Get-Field 'managedLogSessions') -and -not (Test-Path -LiteralPath (Join-Path $logs 'CurrentSession'))) 'failed current discarded after verified Job completion'
+ Check ($null -eq (Get-Field 'managedLogSessions') -and -not (Test-Path -LiteralPath (Join-Path $logs 'CurrentSession'))) 'failed current finalized after verified Job completion'
+ $failed=Join-Path $logs 'Last unsuccessful sessions.log'
+ $failedText=[IO.File]::ReadAllText($failed)
+ Check ($failedText.Contains('cmd_exit=9') -and $failedText.Contains('Device startup failed: test') -and $failedText.Contains('stop_requested=no')) 'Host records verified exit code and captured failed output'
  Check ((Read-Previous) -ceq $first) 'failed launch does not replace successful previous'
+ # R08 actual owned capture and Job admission; callback counts launches.
+ $advance=$runtime.GetType().GetMethod('AdvanceManagedCrashRecovery',$flags)
+ $script:recoveryLaunches=0
+ $launch=[Action]{ $script:recoveryLaunches++ }
+ [void]$advance.Invoke($runtime,[object[]]@([long]1000,$launch))
+ Check ($script:recoveryLaunches -eq 0 -and !(Get-Field 'managedRecoveryExitEligible')) 'initial failure before verified Ready does not schedule restart'
+ [IO.File]::WriteAllText($fake,"@echo off"+[Environment]::NewLine+'echo Desktop Commander Remote is connected'+[Environment]::NewLine+'ping.exe -n 2 127.0.0.1 > NUL'+[Environment]::NewLine+'exit /b 9'+[Environment]::NewLine)
+ [void](Call-Host StartManagedCapture @($fake,$logs))
+ Check (Wait-State 'Ready') 'recovery fixture acquires verified live Ready'
+ $job=Get-Field 'managedProcess';$timer=[Diagnostics.Stopwatch]::StartNew()
+ while($job.Running -and $timer.ElapsedMilliseconds -lt 5000){[void]$advance.Invoke($runtime,[object[]]@([long]1000,$launch));Start-Sleep -Milliseconds 25}
+ Check (!$job.Running -and $script:recoveryLaunches -eq 0) 'live owned job never triggers recovery'
+ $timer.Restart()
+ do{[void](Call-Host RefreshManagedRemote @());if($null -eq (Get-Field 'managedLogSessions')){break};Start-Sleep -Milliseconds 25}while($timer.ElapsedMilliseconds -lt 4000)
+ [void]$advance.Invoke($runtime,[object[]]@([long]1000,$launch))
+ Check ($state.Snapshot()['status'] -ceq 'Automatic recovery attempt 1 of 5 pending' -and $script:recoveryLaunches -eq 0) 'verified unexpected full exit schedules first attempt'
+ [void]$advance.Invoke($runtime,[object[]]@([long]1004,$launch))
+ Check ($script:recoveryLaunches -eq 0) 'actual Host adapter respects delay'
+ [void](Call-Host StopManagedRemote @())
+ [void]$advance.Invoke($runtime,[object[]]@([long]2000,$launch))
+ Check ($script:recoveryLaunches -eq 0 -and $state.Snapshot()['status'] -ceq 'Host-owned Remote stopped') 'explicit Stop cancels pending recovery without another launch'
+ # Complete all five admitted starts with actual synthetic captured Jobs.
+ # The launch seam never calls the real npx/WMI/preflight path.
+ [IO.File]::WriteAllText($fake,"@echo off"+[Environment]::NewLine+'echo Desktop Commander Remote is connected'+[Environment]::NewLine+'ping.exe -n 2 127.0.0.1 > NUL'+[Environment]::NewLine+'exit /b 9'+[Environment]::NewLine)
+ [void](Call-Host StartManagedCapture @($fake,$logs))
+ Check (Wait-State 'Ready') 'second incident has verified Ready'
+ function Wait-CrashFinalized {
+  $watch=[Diagnostics.Stopwatch]::StartNew()
+  do {
+   [void](Call-Host RefreshManagedRemote @())
+   if(!(Get-Field 'managedProcess').Running -and $null -eq (Get-Field 'managedLogSessions')){return $true}
+   Start-Sleep -Milliseconds 20
+  }while($watch.ElapsedMilliseconds -lt 5000)
+  return $false
+ }
+ Check (Wait-CrashFinalized) 'second incident fully exits and drains'
+ $script:recoveryLaunches=0
+ $launch=[Action]{
+  $script:recoveryLaunches++
+  [void](Call-Host StartManagedCapture @($fake,$logs))
+ }
+ [IO.File]::WriteAllText($fake,"@echo off"+[Environment]::NewLine+'exit /b 9'+[Environment]::NewLine)
+ $clock=[long]3000
+ $i=0
+ foreach($delay in @(5,15,30,60,120)){
+  $i++
+  [void]$advance.Invoke($runtime,[object[]]@($clock,$launch))
+  Check ($state.Snapshot()['status'] -ceq ('Automatic recovery attempt '+$i+' of 5 pending')) ('real owned incident schedules attempt '+$i)
+  [void]$advance.Invoke($runtime,[object[]]@([long]($clock+$delay-1),$launch))
+  Check ($script:recoveryLaunches -eq ($i-1)) ('no early launch '+$i)
+  $clock+=$delay
+  [void]$advance.Invoke($runtime,[object[]]@($clock,$launch))
+  Check ($script:recoveryLaunches -eq $i -and (Wait-CrashFinalized)) ('one inert captured Job launched and finalized for attempt '+$i)
+ }
+ [void]$advance.Invoke($runtime,[object[]]@($clock,$launch))
+ [void]$advance.Invoke($runtime,[object[]]@([long]($clock+1000),$launch))
+ Check ($script:recoveryLaunches -eq 5 -and $state.Snapshot()['status'] -ceq 'Automatic recovery exhausted; start Remote manually') 'real Host incident exhausts budget without sixth start'
+ [void](Call-Host StopManagedRemote @())
+ # EOF review regression: exact same inert job, differing only at final
+ # physical line. PowerShell writes bytes directly without implicit LF.
+ $emit=Join-Path $root 'emit-tail.ps1'
+ $payload=Join-Path $root 'tail.bin'
+ [IO.File]::WriteAllText($emit,'$b=[IO.File]::ReadAllBytes((Join-Path $PSScriptRoot ''tail.bin''));$o=[Console]::OpenStandardOutput();$o.Write($b,0,$b.Length);$o.Flush();exit 9')
+ $terminal='Remote session expired and could not be renewed.'
+ $utf8=New-Object Text.UTF8Encoding($false)
+ $variants=@(
+  @{Name='LF';Bytes=$utf8.GetBytes($terminal+[char]10);Terminal=$true},
+  @{Name='no LF';Bytes=$utf8.GetBytes($terminal);Terminal=$true},
+  @{Name='truncated text';Bytes=$utf8.GetBytes('Remote session expired and could not be');Terminal=$false},
+  @{Name='incomplete UTF8';Bytes=[byte[]]@(0xE2,0x82);Terminal=$false},
+  @{Name='positive tail';Bytes=$utf8.GetBytes('Desktop Commander Remote is connected');Terminal=$false}
+ )
+ foreach($v in $variants){
+  [IO.File]::WriteAllBytes($payload,$v.Bytes)
+  [IO.File]::WriteAllText($fake,"@echo off"+[Environment]::NewLine+'echo Desktop Commander Remote is connected'+[Environment]::NewLine+'ping.exe -n 2 127.0.0.1 > NUL'+[Environment]::NewLine+'powershell.exe -NoProfile -NonInteractive -File "'+$emit+'"'+[Environment]::NewLine+'exit /b 9'+[Environment]::NewLine)
+  [void](Call-Host StartManagedCapture @($fake,$logs))
+  Check (Wait-State 'Ready') ('EOF fixture first reaches live Ready '+$v.Name)
+  # Do not refresh until the entire private Job is dead.
+  $job=Get-Field 'managedProcess';$watch=[Diagnostics.Stopwatch]::StartNew()
+  while($job.Running -and $watch.ElapsedMilliseconds -lt 5000){Start-Sleep -Milliseconds 20}
+  Check (Wait-CrashFinalized) ('EOF fixture exits and finalizes '+$v.Name)
+  $script:recoveryLaunches=0;$clock=[long]7000
+  [void]$advance.Invoke($runtime,[object[]]@($clock,$launch))
+  [void]$advance.Invoke($runtime,[object[]]@([long]($clock+1000),$launch))
+  $report=$state.Snapshot()
+  Check ($script:recoveryLaunches -eq 0 -and $report.state -ceq 'Fault' -and $report.transportReady -ceq 'not_connected' -and $(if($v.Terminal){$report.status -ceq 'Remote session expired'}else{$report.status -ceq 'Automatic recovery blocked; start Remote manually'})) ('EOF never schedules an automatic start '+$v.Name)
+  [void](Call-Host StopManagedRemote @())
+ }
+ # The next independently started session crashes. The eligible normal
+ # restart then enters native authorization (simulated by inert output).
+ [IO.File]::WriteAllText($fake,"@echo off"+[Environment]::NewLine+'echo Desktop Commander Remote is connected'+[Environment]::NewLine+'ping.exe -n 2 127.0.0.1 > NUL'+[Environment]::NewLine+'exit /b 9'+[Environment]::NewLine)
+ [void](Call-Host StartManagedCapture @($fake,$logs))
+ Check (Wait-State 'Ready') 'auth recovery incident initially ready'
+ Check (Wait-CrashFinalized) 'auth recovery incident fully exited'
+ $script:recoveryLaunches=0
+ [IO.File]::WriteAllText($fake,"@echo off"+[Environment]::NewLine+'echo Authenticating with Remote MCP server...'+[Environment]::NewLine+'ping.exe -n 3 127.0.0.1 > NUL'+[Environment]::NewLine+'exit /b 9'+[Environment]::NewLine)
+ [void]$advance.Invoke($runtime,[object[]]@([long]8000,$launch))
+ [void]$advance.Invoke($runtime,[object[]]@([long]8005,$launch))
+ Check ($script:recoveryLaunches -eq 1 -and (Wait-State 'AuthPending')) 'normal crash restart can enter upstream authorization'
+ $authJob=Get-Field 'managedProcess'
+ [void]$advance.Invoke($runtime,[object[]]@([long]9000,$launch))
+ Check ($authJob.Running -and !$authJob.StopRequested -and $script:recoveryLaunches -eq 1 -and [object]::ReferenceEquals($authJob,(Get-Field 'managedProcess'))) 'live authorization is left entirely untouched by crash recovery'
+ Check (Wait-CrashFinalized) 'authorization fixture exits without a user stop'
+ [void]$advance.Invoke($runtime,[object[]]@([long]9100,$launch))
+ [void]$advance.Invoke($runtime,[object[]]@([long]9900,$launch))
+ Check ($script:recoveryLaunches -eq 1 -and !$authJob.StopRequested -and (Get-Field 'managedRecoveryAuthPending')) 'exited unresolved authorization is not admitted to a new automatic restart'
+ [void](Call-Host StopManagedRemote @())
+ $first=Read-Previous
+ $failedText=[IO.File]::ReadAllText($failed)
  [IO.File]::WriteAllText($fake,"@echo off"+[Environment]::NewLine+'echo Desktop Commander Remote is connected'+[Environment]::NewLine+'echo second-session'+[Environment]::NewLine+'ping.exe -n 30 127.0.0.1 > NUL'+[Environment]::NewLine)
  [void](Call-Host StartManagedCapture @($fake,$logs))
  Check (Wait-State 'Ready') 'next valid session can start after failed launch'
  [void](Call-Host StopManagedRemote @())
  Check ((Read-Previous).Contains('second-session') -and -not (Read-Previous).Contains('test-raw-stderr')) 'next valid completion replaces previous only once'
+ Check ([IO.File]::ReadAllText($failed) -ceq $failedText) 'successful session leaves failed report intact'
+ [void](Call-Host RefreshManagedRemote @())
+ Check ($state.Snapshot()['status'] -ceq 'Host-owned Remote stopped') 'poll after intentional Stop preserves explicit stopped reason'
+ # Do not poll until this exact inert captured process has already exited.
+ # The final capture drain must see terminal authorization, not promote
+ # the dead process from a misleading positive marker.
+ [IO.File]::WriteAllText($fake,"@echo off"+[Environment]::NewLine+'echo Device startup failed: Authorization timeout - user did not authorize within the time limit'+[Environment]::NewLine+'echo Desktop Commander Remote is connected'+[Environment]::NewLine+'exit /b 9'+[Environment]::NewLine)
+ [void](Call-Host StartManagedCapture @($fake,$logs))
+ $job=Get-Field 'managedProcess';$timer=[Diagnostics.Stopwatch]::StartNew()
+ while($job.Running -and $timer.ElapsedMilliseconds -lt 5000){Start-Sleep -Milliseconds 25}
+ Check (!$job.Running -and !$job.StopRequested) 'synthetic terminal authorization attempt exits before any refresh'
+ $timer.Restart()
+ do{
+  [void](Call-Host RefreshManagedRemote @())
+  if($null -eq (Get-Field 'managedLogSessions')){break}
+  Start-Sleep -Milliseconds 25
+ }while($timer.ElapsedMilliseconds -lt 4000)
+ $auth=$state.Snapshot()
+ Check ($null -eq (Get-Field 'managedLogSessions') -and $auth.state -ceq 'Fault' -and $auth.status -ceq 'Remote authorization timed out' -and $auth.processAlive -ceq 'observed_exited' -and $auth.transportReady -ceq 'not_connected') 'terminal authorization observed in final capture drain without reviving exited Remote'
+ [void](Call-Host RefreshManagedRemote @())
+ Check ($state.Snapshot()['status'] -ceq 'Remote authorization timed out' -and (Get-Field 'managedAuthFailure') -ceq 'Remote authorization timed out' -and !$runtime.TryAutoStartManagedRemote()) 'authorization failure survives later polls and forbids autostart'
  # Deliver real native messages only to our isolated hidden test HWND.
  # No OS shutdown, broadcast, logoff, reboot or real Host process is used.
  [IO.File]::WriteAllText($fake,"@echo off"+[Environment]::NewLine+'echo Desktop Commander Remote is connected'+[Environment]::NewLine+'echo windows-end-session'+[Environment]::NewLine+'ping.exe -n 30 127.0.0.1 > NUL'+[Environment]::NewLine)
  [void](Call-Host StartManagedCapture @($fake,$logs))
  Check (Wait-State 'Ready') 'new session ready for Windows notification test'
+ Check ([string]::IsNullOrEmpty((Get-Field 'managedAuthFailure'))) 'new explicit owned launch resets prior terminal auth hold'
  $before=Read-Previous
  $action=[Delegate]::CreateDelegate([Action],$runtime,$runtime.GetType().GetMethod('ConfirmWindowsEndSession',$flags))
  $window=New-Object RdcOwnerEndSessionWindow -ArgumentList $action
@@ -156,11 +290,11 @@ try{
  if($job){$job.Dispose()}
  if([IO.Path]::GetFileName($root) -cnotmatch '^RDC-HOST-LOG-[a-f0-9]{32}$' -or [IO.Path]::GetDirectoryName($root) -cne [IO.Path]::GetFullPath([IO.Path]::GetTempPath()).TrimEnd([char]92)){throw 'HOST_LOG_FIXTURE_SCOPE'}
  foreach($e in Get-ChildItem -LiteralPath $root -Force){
-  if(($e.Attributes -band [IO.FileAttributes]::ReparsePoint) -or @('Logs','npx.cmd') -cnotcontains $e.Name){throw 'HOST_LOG_FIXTURE_UNKNOWN'}
+  if(($e.Attributes -band [IO.FileAttributes]::ReparsePoint) -or @('Logs','npx.cmd','emit-tail.ps1','tail.bin') -cnotcontains $e.Name -or ($e.Name -cne 'Logs' -and $e.PSIsContainer)){throw 'HOST_LOG_FIXTURE_UNKNOWN'}
  }
  if([IO.Directory]::Exists($logs)){
   foreach($e in Get-ChildItem -LiteralPath $logs -Force){
-   if(($e.Attributes -band [IO.FileAttributes]::ReparsePoint) -or @('CurrentSession','PreviousSession','RetiredSession','.rdc-session-lock-v1') -cnotcontains $e.Name){throw 'HOST_LOG_FIXTURE_UNKNOWN'}
+   if(($e.Attributes -band [IO.FileAttributes]::ReparsePoint) -or @('CurrentSession','PreviousSession','RetiredSession','.rdc-session-lock-v1','Last unsuccessful sessions.log') -cnotcontains $e.Name){throw 'HOST_LOG_FIXTURE_UNKNOWN'}
    if($e.PSIsContainer){
     foreach($f in Get-ChildItem -LiteralPath $e.FullName -Force){
      if($f.PSIsContainer -or ($f.Attributes -band [IO.FileAttributes]::ReparsePoint) -or $f.Name -cnotmatch '^(\.rdc-(session|accepted)-v1|\d{4}-\d{2}-\d{2}_part-\d+\.log)$'){throw 'HOST_LOG_FIXTURE_UNKNOWN_PART'}

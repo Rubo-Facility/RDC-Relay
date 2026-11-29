@@ -1,4 +1,4 @@
-﻿# Build a separately identified full owner-Host/GUI 1.6.0 RC1 Setup + Portable.
+# Build a separately identified full owner-Host/GUI 1.6.0 RC1 Setup + Portable.
 # This command NEVER executes Setup, Launcher, GUI or Desktop Commander Remote.
 param([switch]$Build,[switch]$ReleaseQualification,[string]$QualificationVersion="1.6.0",[switch]$PublicPreflight)
 $ErrorActionPreference='Stop'
@@ -24,7 +24,9 @@ if($branch -cne 'feature/v1.6-host-gui-owner-pilot' -and
    $branch -cne 'fix/rc1-r2-readiness-proof' -and
    $branch -cne 'fix/rc1-r3-observer-partial-stream' -and
    $branch -cne 'fix/rc1-r3-buffered-observer-lines' -and
-   $branch -cne 'fix/rc1-tray-exit-prompt'){
+   $branch -cne 'fix/rc1-tray-exit-prompt' -and
+   !($branch -ceq 'integration/v1.6.0-replacement' -and $ReleaseQualification -and $QualificationVersion -ceq '1.6.0') -and
+   !($branch -ceq 'integration/next-r09-qualification' -and $ReleaseQualification -and $PublicPreflight -and $QualificationVersion -ceq '1.6.0')){
  throw 'RC1_WRONG_FEATURE_BRANCH'
 }
 $src=Join-Path $repo 'Source'
@@ -60,6 +62,8 @@ $names=@(
  'divider-caustic-detail.ps','divider-particles.ps','divider-particles-core.ps',
  'update-notice.ps1','update.ps1'
 )
+# Numeric Full Host packages never contain the retired flat updater.
+if($ReleaseQualification){$names=@($names|Where-Object {$_ -cne 'update.ps1'})}
 function Check-Path([string]$path){
  $cursor=[IO.Path]::GetFullPath($path)
  while($cursor){
@@ -82,15 +86,37 @@ $compiler=@((Join-Path $env:WINDIR 'Microsoft.NET\Framework64/v4.0.30319/csc.exe
  (Join-Path $env:WINDIR 'Microsoft.NET/Framework/v4.0.30319/csc.exe'))|
  Where-Object{[IO.File]::Exists($_)}|Select-Object -First 1
 if(-not $compiler){throw 'RC1_NO_NET_FRAMEWORK_COMPILER'}
+if($QualificationVersion -cnotmatch '^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$' -or [Version]$QualificationVersion -lt [Version]'1.6.0' -or (!$ReleaseQualification -and $QualificationVersion -cne '1.6.0')){throw 'V16_QUALIFICATION_VERSION'}
+# Numeric builds require the current reviewed Full gate before creating a stage.
+# Legacy RC1 owner-pilot route remains historical and is not a release route.
+$buildIdentity=$null;$fullEvidence=$null
+if($ReleaseQualification){
+ . (Join-Path $PSScriptRoot 'rc1-build-test-gates.ps1')
+ $buildIdentity=Get-RdcBuildSourceIdentity $repo
+ if($buildIdentity.Branch -cne $branch){throw 'RDC_BUILD_SOURCE_CHANGED'}
+ $fullEvidence=Invoke-RdcBuildTestGate -Repo $repo -Identity $buildIdentity -Profile Full
+ Write-Output ('RDC_BUILD_FULL_RUN_ID='+$fullEvidence.RunId)
+ Assert-RdcBuildSourceIdentity $repo $buildIdentity
+}
 $dist=Join-Path $repo 'dist'
 Check-Path $dist
 if(-not [IO.Directory]::Exists($dist)){[void][IO.Directory]::CreateDirectory($dist)}
-if($QualificationVersion -cnotmatch '^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$' -or [Version]$QualificationVersion -lt [Version]'1.6.0' -or (!$ReleaseQualification -and $QualificationVersion -cne '1.6.0')){throw 'V16_QUALIFICATION_VERSION'}
 $prefix=if($PublicPreflight){'RDCRelay-'+$QualificationVersion+'-PublicPreflight-'}elseif($ReleaseQualification){'RDCRelay-'+$QualificationVersion+'-Qualification-'}else{'RDCRelay-1.6.0-RC1-Full-'}
 $stage=Join-Path $dist ($prefix+[Guid]::NewGuid().ToString('N'))
 $package=Join-Path $stage 'package'
 $payload=Join-Path $package 'Source'
+if([IO.Directory]::Exists($stage) -or [IO.File]::Exists($stage)){throw 'RDC_BUILD_STAGE_COLLISION'}
 [void][IO.Directory]::CreateDirectory($payload)
+$evidencePath=Join-Path $stage 'build-test-evidence.json'
+if($ReleaseQualification){
+ # Outside package: never included in Setup resources or Portable.
+ $buildEvidence=[ordered]@{
+  Schema=1;SourceHead=$buildIdentity.Head;SourceBranch=$buildIdentity.Branch;RunnerSha256=$buildIdentity.RunnerSha256;
+  Version=$QualificationVersion;PublicPreflight=[bool]$PublicPreflight;Full=$fullEvidence;
+  SetupSha256=$null;PortableSha256=$null;Release=$null;AutomaticOverall='NOT CHECKED';Overall='NOT CHECKED';ReleaseQualified=$false
+ }
+ [IO.File]::WriteAllText($evidencePath,($buildEvidence|ConvertTo-Json -Depth 8),(New-Object Text.UTF8Encoding($false)))
+}
 foreach($name in $names){
  $destination=Join-Path $payload $name
  [void][IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($destination))
@@ -102,7 +128,7 @@ $packageKind='PRIVATE_FULL_RC1'
 if($ReleaseQualification){
  $installerBuild=Join-Path $stage 'build-source'
  [void][IO.Directory]::CreateDirectory($installerBuild)
- foreach($file in @('Rc1CandidateSetup.cs','Rc1CandidateLauncher.cs','Rc1ManualUpgrade.cs')){
+ foreach($file in @('Rc1CandidateSetup.cs','Rc1CandidateLauncher.cs','Rc1ManualUpgrade.cs','RdcNodePrerequisite.cs')){
   [IO.File]::Copy((Join-Path $repo ('Installer/'+$file)),(Join-Path $installerBuild $file),$false)
  }
  [IO.File]::Copy((Join-Path $src 'THIRD_PARTY_NOTICES.txt'),(Join-Path $payload 'THIRD_PARTY_NOTICES.txt'),$false)
@@ -141,7 +167,7 @@ $dll=Join-Path $package 'RdcOwnerRuntime.dll'
 if($LASTEXITCODE -ne 0 -or -not [IO.File]::Exists($dll)){throw 'RC1_FULL_RUNTIME_COMPILE_FAILED'}
 $launcherName=if($PublicPreflight){'RDC Relay.exe'}else{'RC1 Pilot Launcher.exe'}
 $launcher=Join-Path $package $launcherName
-& $compiler /nologo /target:winexe /optimize+ ('/win32icon:'+(Join-Path $payload 'RDCRelay.ico')) /reference:System.Core.dll /reference:System.Web.Extensions.dll ('/out:'+$launcher) (Join-Path $installerBuild 'Rc1CandidateLauncher.cs') (Join-Path $payload 'RdcOwnerStartup.cs') @identityAssembly
+& $compiler /nologo /target:winexe /optimize+ ('/win32icon:'+(Join-Path $payload 'RDCRelay.ico')) /reference:System.Core.dll /reference:System.Web.Extensions.dll ('/out:'+$launcher) /reference:System.Windows.Forms.dll (Join-Path $installerBuild 'Rc1CandidateLauncher.cs') (Join-Path $installerBuild 'RdcNodePrerequisite.cs') (Join-Path $payload 'RdcOwnerStartup.cs') @identityAssembly
 if($LASTEXITCODE -ne 0 -or -not [IO.File]::Exists($launcher)){throw 'RC1_FULL_LAUNCHER_COMPILE_FAILED'}
 $required=@($names|ForEach-Object{'Source/'+$_})+@('RdcOwnerRuntime.dll',$launcherName)
 $rows=@()
@@ -163,7 +189,7 @@ $setup=Join-Path $package $setupName
 # runtime files and the exact source manifest live inside its PE resources.
 $resourceArgs=@(@($required)+@('owner-source-manifest.json')|
  ForEach-Object{('/resource:'+(Join-Path $package $_)+',RdcPayload.'+$_.Replace('/','.'))})
-& $compiler /nologo /target:winexe /optimize+ /define:RDC_RC1_FULL_SETUP ('/win32icon:'+(Join-Path $payload 'RDCRelay.ico')) /reference:System.Core.dll /reference:System.Web.Extensions.dll /reference:System.Management.dll ('/out:'+$setup) $resourceArgs (Join-Path $installerBuild 'Rc1CandidateSetup.cs') (Join-Path $installerBuild 'Rc1ManualUpgrade.cs') (Join-Path $payload 'RdcOwnerStartup.cs') (Join-Path $payload 'RdcUiLanguage.cs') @identityAssembly @setupOnlySources
+& $compiler /nologo /target:winexe /optimize+ /define:RDC_RC1_FULL_SETUP ('/win32icon:'+(Join-Path $payload 'RDCRelay.ico')) /reference:System.Core.dll /reference:System.Web.Extensions.dll /reference:System.Management.dll ('/out:'+$setup) $resourceArgs /reference:System.Windows.Forms.dll (Join-Path $installerBuild 'Rc1CandidateSetup.cs') (Join-Path $installerBuild 'RdcNodePrerequisite.cs') (Join-Path $installerBuild 'Rc1ManualUpgrade.cs') (Join-Path $payload 'RdcOwnerStartup.cs') (Join-Path $payload 'RdcUiLanguage.cs') @identityAssembly @setupOnlySources
 if($LASTEXITCODE -ne 0 -or -not [IO.File]::Exists($setup)){throw 'RC1_FULL_SETUP_COMPILE_FAILED'}
 # Source manifest is exact. Setup itself remains a separate distributable.
 $actual=@(Get-ChildItem -LiteralPath $package -Recurse -File -Force|
@@ -180,7 +206,7 @@ foreach($row in $rows){
 # Verify the *compiled PE native icon*, not just an embedded payload file.
 # Uses Windows icon extraction and exact pixels from the 32px ICO PNG frame.
 # It never executes Setup, Launcher, Host, GUI or Remote.
-& powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File (Join-Path $repo 'Tests\Test-V16AppIconV04.ps1') -SetupPath $setup -LauncherPath $launcher
+& powershell.exe -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File (Join-Path $repo 'Tests\Test-V16AppIconV04.ps1') -SetupPath $setup -LauncherPath $launcher
 if($LASTEXITCODE -ne 0){throw 'RC1_FULL_NATIVE_APP_ICON_V04_FAILED'}
 Add-Type -AssemblyName System.IO.Compression,System.IO.Compression.FileSystem
 $portableName=if($PublicPreflight){'RDC.Relay.v'+$QualificationVersion+'.Portable.zip'}elseif($ReleaseQualification){'RDCRelay-'+$QualificationVersion+'-Qualification-Portable.zip'}else{'RDCRelay-1.6.0-RC1-Full-Portable.zip'}
@@ -208,18 +234,46 @@ try{
   }
  }
 }finally{$verify.Dispose()}
-Write-Output ('RC1_FULL_PACKAGE='+$package)
-Write-Output ('RC1_FULL_SETUP='+$setup)
-Write-Output ('RC1_FULL_PORTABLE='+$portable)
-Write-Output ('RC1_FULL_SETUP_SHA256='+(Get-FileHash -LiteralPath $setup -Algorithm SHA256).Hash)
-Write-Output ('RC1_FULL_PORTABLE_SHA256='+(Get-FileHash -LiteralPath $portable -Algorithm SHA256).Hash)
-Write-Output ('RC1_FULL_PAYLOAD_MEMBERS='+$required.Count)
-Write-Output 'RC1_FULL_PREPARED_NOT_INSTALLED=TRUE'
+# Keep all numeric version checks before postbuild evidence and success markers.
 if($ReleaseQualification){
  foreach($exe in @($setup,$launcher)){
   $info=[Diagnostics.FileVersionInfo]::GetVersionInfo($exe)
   if($info.FileVersion -cne ($QualificationVersion+'.0') -or $info.CompanyName -cne 'RUBASS'){throw 'RDC_V16_QUALIFICATION_PE_VERSION'}
  }
+ Assert-RdcBuildSourceIdentity $repo $buildIdentity
+}
+$setupDigest=(Get-FileHash -LiteralPath $setup -Algorithm SHA256).Hash
+$portableDigest=(Get-FileHash -LiteralPath $portable -Algorithm SHA256).Hash
+if($ReleaseQualification){
+ $buildEvidence.SetupSha256=$setupDigest
+ $buildEvidence.PortableSha256=$portableDigest
+ if($PublicPreflight){
+  $buildEvidence.Release=Invoke-RdcBuildTestGate -Repo $repo -Identity $buildIdentity -Profile Release -Package $package -Portable $portable -Version $QualificationVersion -SetupSha256 $setupDigest -PortableSha256 $portableDigest
+  $buildEvidence.AutomaticOverall=$buildEvidence.Release.AutomaticOverall
+ }else{
+  # The public-only Release plan cannot qualify a private numeric package.
+  $buildEvidence.Release=[ordered]@{AutomaticOverall='NOT CHECKED';Overall='NOT CHECKED';Reason='NONPUBLIC_RELEASE_PROFILE_UNSUPPORTED'}
+ }
+ # Commit evidence atomically within the fresh stage; pending evidence survives a failure.
+ $evidenceTemp=$evidencePath+'.tmp'
+ [IO.File]::WriteAllText($evidenceTemp,($buildEvidence|ConvertTo-Json -Depth 8),(New-Object Text.UTF8Encoding($false)))
+ [IO.File]::Replace($evidenceTemp,$evidencePath,($evidencePath+'.pending.bak'))
+ Write-Output ('RDC_BUILD_TEST_EVIDENCE='+$evidencePath)
+ Write-Output ('RDC_BUILD_AUTOMATIC_OVERALL='+$buildEvidence.AutomaticOverall)
+ Write-Output 'RDC_BUILD_RELEASE_QUALIFIED=FALSE'
+}
+Write-Output ('RC1_FULL_PACKAGE='+$package)
+Write-Output ('RC1_FULL_SETUP='+$setup)
+Write-Output ('RC1_FULL_PORTABLE='+$portable)
+Write-Output ('RC1_FULL_SETUP_SHA256='+$setupDigest)
+Write-Output ('RC1_FULL_PORTABLE_SHA256='+$portableDigest)
+Write-Output ('RC1_FULL_PAYLOAD_MEMBERS='+$required.Count)
+Write-Output 'RC1_FULL_PREPARED_NOT_INSTALLED=TRUE'
+if($ReleaseQualification){
  Write-Output ('RDC_V16_QUALIFICATION_NUMERIC_VERSION='+$QualificationVersion)
- if($PublicPreflight){Write-Output 'RDC_V16_PUBLIC_PREFLIGHT_ONLY_NO_PUBLICATION=TRUE'}else{Write-Output 'RDC_V16_QUALIFICATION_NOT_PUBLISHABLE=TRUE'}
+ if($PublicPreflight){
+  Write-Output 'RDC_V16_PUBLIC_PREFLIGHT_ONLY_NO_PUBLICATION=TRUE'
+  # Automatic checks passed; publication still requires external acceptance.
+  exit 2
+ }else{Write-Output 'RDC_V16_QUALIFICATION_NOT_PUBLISHABLE=TRUE'}
 }
