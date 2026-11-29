@@ -1,6 +1,10 @@
 # Real compiled Setup/Launcher validation, no product execution.
-param([Parameter(Mandatory=$true)][string]$Package,[string]$ExpectedVersion='1.6.0',[switch]$PublicPreflight)
+param([Parameter(Mandatory=$true)][string]$Package,[Parameter(Mandatory=$true)][string]$Portable,[Parameter(Mandatory=$true)][string]$ExpectedVersion,[Parameter(Mandatory=$true)][string]$ExpectedSetupSha256,[Parameter(Mandatory=$true)][string]$ExpectedPortableSha256,[switch]$PublicPreflight)
 $ErrorActionPreference='Stop'
+if(!$PublicPreflight){throw 'NONPUBLIC_QUALIFICATION_NOT_CHECKED_USE_EXPLICIT_PUBLIC_PREFLIGHT'}
+. (Join-Path $PSScriptRoot 'Read-RdcPublicArtifactIntegrity.ps1')
+$artifact=Read-RdcPublicArtifactIntegrity -Package $Package -Portable $Portable -ExpectedVersion $ExpectedVersion -ExpectedSetupSha256 $ExpectedSetupSha256 -ExpectedPortableSha256 $ExpectedPortableSha256
+$Package=[IO.Path]::GetFullPath($Package)
 $root=Split-Path -Parent $PSScriptRoot
 $Package=[IO.Path]::GetFullPath($Package)
 $manifest=Get-Content -LiteralPath (Join-Path $Package 'owner-source-manifest.json') -Raw -Encoding UTF8|ConvertFrom-Json
@@ -30,10 +34,9 @@ if($PublicPreflight){
  $publicGui=[Management.Automation.Language.Parser]::ParseFile((Join-Path $source 'remote-window.ps1'),[ref]$t,[ref]$e)
  Check ($e.Count -eq 0 -and $publicGui.EndBlock.Statements[3].Extent.Text -ceq 'if(-not $OwnerGui){throw ''RDC_PUBLIC_HOST_GUI_REQUIRED''}') 'public GUI requires OwnerGui before legacy code or side effects'
  $buildSource=Join-Path (Split-Path -Parent $Package) 'build-source/Rc1CandidateSetup.cs'
- if([IO.File]::Exists($buildSource)){
+ if(![IO.File]::Exists($buildSource)){throw 'PUBLIC_BUILD_SOURCE_MISSING'}
   $publicSetup=[IO.File]::ReadAllText($buildSource)
   Check ($publicSetup.Contains('bool privateSideBySide=false;') -and !$publicSetup.Contains('args[0]=="--owner-approved-side-by-side"')) 'public setup private staging selector disabled'
- }
 }
 $diagAsm=[Reflection.Assembly]::Load([IO.File]::ReadAllBytes((Join-Path $Package 'RdcOwnerRuntime.dll')))
 $diagType=$diagAsm.GetType('RdcOwnerEnvironmentDiagnostics',$true)
@@ -59,7 +62,8 @@ foreach($exe in @($setup,$launcher)){
  $info=[Diagnostics.FileVersionInfo]::GetVersionInfo($exe)
  Check ($info.FileVersion -ceq ($ExpectedVersion+'.0') -and $info.CompanyName -ceq 'RUBASS') ('PE version '+[IO.Path]::GetFileName($exe))
 }
-$setupAsm=[Reflection.Assembly]::Load([IO.File]::ReadAllBytes($setup))
+$identity=Read-RdcTestSetupIdentity -Package $Package -ExpectedVersion $ExpectedVersion -ExpectedSetupSha256 $ExpectedSetupSha256
+$setupAsm=[Reflection.Assembly]::Load([byte[]]$identity.Bytes)
 $launchAsm=[Reflection.Assembly]::Load([IO.File]::ReadAllBytes($launcher))
 $setupType=$setupAsm.GetType('RdcRc1CandidateSetup',$true)
 $launchType=$launchAsm.GetType('RdcRc1CandidateLauncher',$true)
@@ -81,29 +85,27 @@ foreach($row in @($manifest.files)+@([pscustomobject]@{name='owner-source-manife
 $ast=[Management.Automation.Language.Parser]::ParseFile((Join-Path $source 'update-notice.ps1'),[ref]$tokens,[ref]$err)
 $fn=$ast.Find({param($a)$a -is [Management.Automation.Language.FunctionDefinitionAst] -and $a.Name -ceq 'Get-RdcAvailableVersionFromManifest'},$true)
 . ([scriptblock]::Create($fn.Extent.Text))
-$OwnerGui=$true;$appVersion='1.6.0'
+$OwnerGui=$true;$appVersion=$ExpectedVersion
 function FullFeed($v){[ordered]@{schema=1;architecture='full-host-gui';ready=$true;version=$v;tag=('v'+$v);asset=('RDC.Relay.Setup.v'+$v+'.exe');sha256=('a'*64);bytes=1500000}}
 function Available($v){Get-RdcAvailableVersionFromManifest ((FullFeed $v)|ConvertTo-Json)}
-Check ($null -eq (Available '1.5.18') -and $null -eq (Available '1.6.0') -and (Available '1.6.1') -ceq '1.6.1') 'numeric passive notice never advertises same or older version'
-Check ($script:rdcFullHostOffer.Uri.AbsoluteUri -ceq 'https://github.com/Rubo-Facility/RDC-Relay/releases/download/v1.6.1/RDC.Relay.Setup.v1.6.1.exe') 'exact new architecture installer asset'
-$appVersion='1.6.1'
-Check ($null -eq (Available '1.6.0') -and $null -eq (Available '1.6.1') -and (Available '1.6.2') -ceq '1.6.2') '1.6.1 accepts only a newer full Host release'
-Check ($script:rdcFullHostOffer.Uri.AbsoluteUri -ceq 'https://github.com/Rubo-Facility/RDC-Relay/releases/download/v1.6.2/RDC.Relay.Setup.v1.6.2.exe') 'future asset uses canonical owner after manual upgrade'
-$appVersion='1.6.0'
-Check ($null -eq (Get-RdcAvailableVersionFromManifest '{"version":"1.7.0","files":[{"name":"remote-window.ps1"},{"name":"update.ps1"}]}')) 'legacy flat manifest never accepted by full Host'
+$v=[version]$ExpectedVersion
+$next=$v.Major.ToString()+'.'+$v.Minor+'.'+($v.Build+1)
+Check ($null -eq (Available '1.5.18') -and $null -eq (Available $ExpectedVersion) -and (Available $next) -ceq $next) 'numeric passive notice never advertises same or older version'
+Check ($script:rdcFullHostOffer.Uri.AbsoluteUri -ceq ('https://github.com/Rubo-Facility/RDC-Relay/releases/download/v'+$next+'/RDC.Relay.Setup.v'+$next+'.exe')) 'exact newer architecture installer asset'
+Check ($null -eq (Get-RdcAvailableVersionFromManifest '{"version":"99.0.0","files":[{"name":"update.ps1"}]}')) 'legacy flat manifest never accepted by full Host'
 foreach($field in @('architecture','tag','asset','sha256')){
- $m=FullFeed '1.6.1';$m[$field]='invalid'
+ $m=FullFeed $next;$m[$field]='invalid'
  Check ($null -eq (Get-RdcAvailableVersionFromManifest ($m|ConvertTo-Json)) -and !$script:rdcFullHostOffer) ('refuse malformed '+$field)
 }
-$m=FullFeed '1.6.1';$m.ready=$false
+$m=FullFeed $next;$m.ready=$false
 Check ($null -eq (Get-RdcAvailableVersionFromManifest ($m|ConvertTo-Json))) 'not-ready release refused'
 $m.ready='true'
 Check ($null -eq (Get-RdcAvailableVersionFromManifest ($m|ConvertTo-Json))) 'string readiness rejected'
-$m=FullFeed '1.6.1';$m.bytes=101MB
+$m=FullFeed $next;$m.bytes=101MB
 Check ($null -eq (Get-RdcAvailableVersionFromManifest ($m|ConvertTo-Json))) 'oversized installer rejected'
 $appVersion='1.5.18'
-Check ($null -eq (Available '1.6.1')) 'old clients cannot use full Host feed'
-$appVersion='1.6.0'
+Check ($null -eq (Available $next)) 'old clients cannot use full Host feed'
+$appVersion=$ExpectedVersion
 $notice=[IO.File]::ReadAllText((Join-Path $source 'update-notice.ps1'))
 Check ($notice.Contains('/Source/full-host-update-manifest.json') -and !$notice.Contains('/Source/update-manifest.json')) 'separate feed path'
 
