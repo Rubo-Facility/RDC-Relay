@@ -679,6 +679,11 @@ public sealed class RdcOwnerTrayMenu : IDisposable {
  public void Refresh(bool managed,bool observed,bool ownedRunning,
    bool ownedReady,bool accountBusy,bool shuttingDown,bool quotaEnabled,
    bool autoUpdateEnabled,bool autoConnectEnabled) {
+  Refresh(managed,observed,ownedRunning,ownedReady,accountBusy,shuttingDown,quotaEnabled,autoUpdateEnabled,autoConnectEnabled,false);
+ }
+ public void Refresh(bool managed,bool observed,bool ownedRunning,
+   bool ownedReady,bool accountBusy,bool shuttingDown,bool quotaEnabled,
+   bool autoUpdateEnabled,bool autoConnectEnabled,bool recoveryPending) {
   OpenItem.Enabled=!shuttingDown;
   SwitchItem.Enabled=managed&&!observed&&ownedRunning&&ownedReady&&!accountBusy&&!shuttingDown;
   ReconnectItem.Enabled=managed&&!observed&&ownedRunning&&!accountBusy&&!shuttingDown;
@@ -691,8 +696,8 @@ public sealed class RdcOwnerTrayMenu : IDisposable {
   AutoStartItem.Checked=false;
   AutoConnectItem.Enabled=managed&&!observed&&!accountBusy&&!shuttingDown;
   AutoConnectItem.Checked=autoConnectEnabled;
-  this.ownedRunning=ownedRunning;
-  StartStopItem.Text=ownedRunning?"Остановить":"Запустить";
+  this.ownedRunning=ownedRunning||recoveryPending;
+  StartStopItem.Text=this.ownedRunning?"Остановить":"Запустить";
   StartStopItem.Enabled=managed&&!observed&&!accountBusy&&!shuttingDown;
   LanguageItem.Enabled=!shuttingDown;
   HelpItem.Enabled=!shuttingDown;
@@ -1146,6 +1151,33 @@ public static class RdcOwnerPrerequisiteDiagnostics {
  }
 }
 
+// R08 monotonic incident budget; no process or auth operations here.
+public sealed class RdcOwnerCrashRecovery {
+ static readonly int[] Delays={5,15,30,60,120};
+ long due=-1,readySince=-1;
+ public int Attempts {get;private set;}
+ public bool Pending {get{return due>=0;}}
+ public bool Exhausted {get;private set;}
+ public void Reset(){Attempts=0;due=-1;readySince=-1;Exhausted=false;}
+ public bool Schedule(long now){
+  if(Pending||Exhausted)return false;
+  readySince=-1;
+  if(Attempts>=Delays.Length){Exhausted=true;return false;}
+  due=now+Delays[Attempts];return true;
+ }
+ public bool Take(long now){
+  if(!Pending||now<due||Exhausted)return false;
+  due=-1;Attempts++;return true;
+ }
+ public void Block(){due=-1;readySince=-1;Exhausted=true;}
+ public bool ObserveReady(long now,bool ready){
+  if(!ready){readySince=-1;return false;}
+  if(Attempts==0||Pending||Exhausted)return false;
+  if(readySince<0||now<readySince){readySince=now;return false;}
+  if(now-readySince<60)return false;
+  Reset();return true;
+ }
+}
 public sealed class RdcOwnerRuntime : IDisposable {
  readonly object gate=new object();
  readonly string sourceRoot, guiScript, stateRoot, ticketFile, instance, generation, trialRoot;
@@ -1172,6 +1204,14 @@ public sealed class RdcOwnerRuntime : IDisposable {
  bool managedSessionAccepted=false,managedLogFaultReported=false,managedLogFinishFaultReported=false,managedParserFault=false;
  bool managedExitReported=false,managedCaptureSummaryReported=false;
  bool managedAuthPendingObserved=false,managedLaunchRollback=false;
+ RdcOwnerCrashRecovery managedRecovery;
+ RdcOwnerCrashRecovery CrashRecovery {get{if(managedRecovery==null)managedRecovery=new RdcOwnerCrashRecovery();return managedRecovery;}}
+ bool managedRecoveryIntent=false,managedRecoveryLaunch=false,managedRecoveryExitEligible=false,managedRecoveryAuthPending=false,managedRecoveryBlocked=false;
+ bool RecoveryPending {get{return managedRecovery!=null&&managedRecovery.Pending;}}
+ static long RecoveryNow(){return Stopwatch.GetTimestamp()/Stopwatch.Frequency;}
+ void CancelManagedRecovery(){
+  CrashRecovery.Reset();managedRecoveryIntent=false;managedRecoveryExitEligible=false;managedRecoveryBlocked=false;
+ }
  // A terminal upstream authentication failure holds this owned generation.
  // Only an explicit stop or a successfully launched replacement clears it.
  string managedAuthFailure="";
@@ -1406,6 +1446,7 @@ public sealed class RdcOwnerRuntime : IDisposable {
      if(managedMode){
       if(accountLogoutProcess!=null && !accountSwitchFaultLatched)AdvanceManagedAccountSwitch();
       RefreshManagedRemote();
+      AdvanceManagedCrashRecovery(RecoveryNow(),StartManagedRemote);
       if(autoStartPending && guiAuthenticated && guiState=="CONNECTED" &&
        !reopenAfterModeChange && DateTime.UtcNow>=nextAutoStartUtc)
        TryAutoStartManagedRemote();
@@ -1566,7 +1607,7 @@ void RefreshTrayMenu(){
     accountLogoutProcess!=null,disposed||exitRequested,
     RdcOwnerTrayQuotaPreference.Enabled(RdcOwnerTrayQuotaPreference.CurrentPath),
     RdcOwnerTrayAutoUpdatePreference.Enabled(RdcOwnerTrayAutoUpdatePreference.CurrentPath),
-    RdcOwnerAutoConnectPreference.Enabled(RdcOwnerAutoConnectPreference.CurrentPath));
+    RdcOwnerAutoConnectPreference.Enabled(RdcOwnerAutoConnectPreference.CurrentPath),RecoveryPending);
     string locale=RdcUiLanguage.Current;
     var labels=RdcUiLanguage.LoadResources(sourceRoot,locale);
     trayMenu.ApplyLanguage(locale,labels);
@@ -1696,7 +1737,7 @@ void RefreshTrayMenu(){
    try{running=managedProcess!=null&&managedProcess.Running;}
    catch{RefreshTrayMenu();return;}
    if((command=="START"&&running)||
-      (command!="START"&&!running)||
+      (command!="START"&&!running&&!(command=="STOP"&&RecoveryPending))||
       (command=="SWITCH_ACCOUNT"&&(accountSwitchFaultLatched||managedState!="Ready"))){
     RefreshTrayMenu();return;
    }
@@ -2032,6 +2073,7 @@ void RefreshTrayMenu(){
    throw new InvalidOperationException("RC1_NOT_MANAGED");
   if(managedProcess!=null && managedProcess.Running)
    throw new InvalidOperationException("RC1_OWNED_REMOTE_ALREADY_RUNNING");
+  if(!managedRecoveryLaunch)CancelManagedRecovery();
   if(AnotherLegacyShell())
    throw new InvalidOperationException("RC1_LEGACY_GUI_STILL_ACTIVE");
   if(AnotherDesktopCommanderRemote())
@@ -2097,6 +2139,7 @@ void RefreshTrayMenu(){
    child.StartCaptured(npx,"--yes @wonderwhy-er/desktop-commander@latest remote",sourceRoot);
    managedProcess=child;managedLogSessions=sessions;
    managedAuthFailure="";managedSessionRenewedUtc=DateTime.MinValue;
+   managedRecoveryIntent=true;managedRecoveryExitEligible=false;managedRecoveryAuthPending=false;managedRecoveryBlocked=false;
    managedLogPump=new RdcOwnerLogPump(child.ReadCaptured,sink);
    sink=null;sessions=null;
    managedSessionAccepted=false;managedLogFaultReported=false;managedLogFinishFaultReported=false;managedParserFault=false;
@@ -2201,7 +2244,14 @@ void RefreshTrayMenu(){
    failureInfo.ParserFault=managedLogPump.ParserFault||managedParserFault;
   }
   managedAttemptSummary=RdcOwnerLogSessions.AttemptDiagnostics("completed",managedSessionAccepted,failureInfo);
+  // Capture must be finalized before the incident is eligible for restart.
+  bool recoveryEligible=managedRecoveryIntent&&!managedProcess.StopRequested&&!managedLaunchRollback&&
+   !managedRecoveryAuthPending&&String.IsNullOrEmpty(managedAuthFailure)&&
+   (managedSessionAccepted||CrashRecovery.Attempts>0)&&managedLogPump!=null&&
+   managedLogPump.CleanEof&&!managedLogPump.ReadFault&&!managedLogPump.ParserFault&&
+   !managedLogPump.StorageFault&&!managedParserFault&&managedLogPump.PendingBytes==0;
   managedLogSessions.FinalizeCurrentWithDiagnostics(failureInfo);managedLogSessions.Dispose();
+  managedRecoveryExitEligible=recoveryEligible;
   managedLogSessions=null;managedLogPump=null;managedSessionAccepted=false;
   managedLogStream.Reset();
  }
@@ -2288,6 +2338,7 @@ void RefreshTrayMenu(){
  void StopManagedRemote(){
   if(!managedMode||managedProcess==null || !managedProcess.HasStarted)
    throw new InvalidOperationException("RC1_NO_MANAGED_REMOTE");
+  CancelManagedRecovery();
   if(!managedProcess.StopOwnedOnly(10000))
    throw new InvalidOperationException("RC1_OWNED_REMOTE_SURVIVORS");
   autoStartPending=false;managedAuthFailure="";managedSessionRenewedUtc=DateTime.MinValue;
@@ -2576,6 +2627,7 @@ void RefreshTrayMenu(){
    int n=pump.ReadPending(buffer);if(n==0)break;
    foreach(string raw in managedLogStream.Feed(buffer,0,n)){
     string next,marker=SafeRemoteMarker(ManagedConsoleLine(raw),out next);
+    if(next=="AuthPending")managedRecoveryAuthPending=true;
     if(IsTerminalManagedAuth(marker)&&String.IsNullOrEmpty(managedAuthFailure)){
      RememberManagedAuthFailure(marker);
      remoteSupervisor.AddSyntheticLogLine(marker);
@@ -2659,6 +2711,52 @@ void RefreshTrayMenu(){
     "Remote channel unconfirmed; awaiting new connectivity evidence",false);
   }
  }
+ string RecoveryDetail(){
+  if(CrashRecovery.Pending)return "Automatic recovery attempt "+(CrashRecovery.Attempts+1).ToString(System.Globalization.CultureInfo.InvariantCulture)+" of 5 pending";
+  return managedRecoveryBlocked?"Automatic recovery blocked; start Remote manually":"Automatic recovery exhausted; start Remote manually";
+ }
+ void PublishRecoveryStatus(){
+  managedState=RecoveryPending?"Reconnecting":"Fault";managedDetail=RecoveryDetail();
+  remoteSupervisor.ManagedStatus(0,false,managedState,managedDetail);
+  remoteSupervisor.AddSyntheticLogLine(managedDetail);
+  Append("remote",managedDetail);
+ }
+ // Serialized Host tick; launch is the existing guarded StartManagedRemote.
+ void AdvanceManagedCrashRecovery(long now,Action launch){
+  if(disposed||exitRequested||WindowsEnding||!managedMode||observedMode||trialRoot!=null||
+     accountLogoutProcess!=null||accountSwitchFaultLatched){
+   CancelManagedRecovery();return;
+  }
+  if(managedProcess!=null&&managedProcess.Running){
+   if(CrashRecovery.ObserveReady(now,managedState=="Ready"&&
+      !ManagedReadyEvidenceExpired(DateTime.UtcNow,managedReadyEvidenceUtc)))
+    Append("remote","automatic recovery incident cleared after sustained Ready");
+   return; // all live Remote activity including native authorization
+  }
+  CrashRecovery.ObserveReady(now,false);
+  if(!managedRecoveryIntent||!String.IsNullOrEmpty(managedAuthFailure)||managedRecoveryAuthPending){
+   CancelManagedRecovery();return;
+  }
+  if(managedLogSessions!=null||managedLogPump!=null||managedProcess==null)return;
+  int code;
+  if(managedProcess.StopRequested||!managedProcess.TryGetCompletedExitCode(out code)){
+   CancelManagedRecovery();return;
+  }
+  if(managedRecoveryExitEligible){
+   managedRecoveryExitEligible=false;
+   CrashRecovery.Schedule(now);
+   PublishRecoveryStatus();
+  }
+  if(!CrashRecovery.Take(now))return;
+  Append("remote","automatic recovery attempt "+CrashRecovery.Attempts.ToString(System.Globalization.CultureInfo.InvariantCulture)+" of 5 starting");
+  managedRecoveryLaunch=true;
+  try{launch();}
+  catch(Exception error){
+   managedRecoveryBlocked=true;CrashRecovery.Block();
+   Append("remote","automatic recovery launch refused: "+error.GetType().Name);
+   if(managedProcess==null||!managedProcess.Running)PublishRecoveryStatus();
+  }finally{managedRecoveryLaunch=false;}
+ }
  void RefreshManagedRemote(){
   if(accountLogoutProcess!=null||accountSwitchFaultLatched)return;
   if(!managedMode||managedProcess==null||!managedProcess.HasStarted)return;
@@ -2673,7 +2771,11 @@ void RefreshTrayMenu(){
    if(managedLogSessions==null)managedLogStream.Reset();
    string finalState=String.IsNullOrEmpty(managedAuthFailure)?"Disconnected":"Fault";
    string finalDetail=String.IsNullOrEmpty(managedAuthFailure)?
-    (managedProcess.StopRequested?"Host-owned Remote stopped":"Host-owned Remote process exited"):managedAuthFailure;
+    (managedProcess.StopRequested||(!managedRecoveryIntent&&managedDetail=="Host-owned Remote stopped")?"Host-owned Remote stopped":"Host-owned Remote process exited"):managedAuthFailure;
+   if(String.IsNullOrEmpty(managedAuthFailure)){
+    if(RecoveryPending){finalState="Reconnecting";finalDetail=RecoveryDetail();}
+    else if(managedRecovery!=null&&managedRecovery.Exhausted){finalState="Fault";finalDetail=RecoveryDetail();}
+   }
    if(managedState!=finalState||managedDetail!=finalDetail||
       (string)remoteSupervisor.Snapshot()["processAlive"]=="observed_alive"){
     if(!managedExitReported)Append("remote","completion: cmd_exit=unknown (finalization pending or unavailable)");
@@ -2825,7 +2927,8 @@ void RefreshTrayMenu(){
        try{managedLogSessions.Accept();managedSessionAccepted=true;}
        catch(Exception error){if(!managedLogFaultReported){managedLogFaultReported=true;Append("remote","log session acceptance failed: "+error.GetType().Name);}}
       }
-      if(next=="AuthPending"){managedAuthPendingObserved=true;managedSessionRenewedUtc=DateTime.MinValue;}
+      if(next=="AuthPending"){managedAuthPendingObserved=true;managedRecoveryAuthPending=true;managedSessionRenewedUtc=DateTime.MinValue;}
+      if(next=="Ready")managedRecoveryAuthPending=false;
       managedReadyEvidenceUtc=next=="Ready"?DateTime.UtcNow:DateTime.MinValue;
       managedState=next;
       managedDetail=marker;
@@ -2929,8 +3032,8 @@ void RefreshTrayMenu(){
    {"capabilities",new Dictionary<string,object>{
      {"deviceManagementLink",observedMode||managedMode},{"deviceVerificationLink",false},
      {"sanitizedJournal",true},{"about",true},
-     {"startRemote",managedMode && accountLogoutProcess==null && (managedProcess==null||!managedProcess.Running)},
-     {"stopRemote",managedMode && accountLogoutProcess==null && managedProcess!=null&&managedProcess.Running},
+     {"startRemote",managedMode && accountLogoutProcess==null && !RecoveryPending && (managedProcess==null||!managedProcess.Running)},
+     {"stopRemote",managedMode && accountLogoutProcess==null && (RecoveryPending||(managedProcess!=null&&managedProcess.Running))},
      {"reconnectRemote",managedMode && accountLogoutProcess==null && managedProcess!=null&&managedProcess.Running},
      {"switchAccount",managedMode && !observedMode && trialRoot==null &&
        accountLogoutProcess==null && !accountSwitchFaultLatched &&
