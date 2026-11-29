@@ -80,7 +80,7 @@ try{
     Check ($code -eq 2 -and $partial.Overall -ceq 'NOT CHECKED' -and $partial.Passed -eq 50 -and $partial.NotChecked -eq 1 -and $partial.Suites[-1].Reason -ceq 'MISSING_TEST') 'late missing Full suite fails closed'
     Write-Output 'PASS Full profile and mandatory late gate'
 
-    Run-Case 'unqualified Release' 'NOT CHECKED' 2 PROFILE_NOT_QUALIFIED 90 Release
+    Run-Case 'Release without explicit inputs' 'NOT CHECKED' 2 RELEASE_INPUTS_REQUIRED 90 Release
     Set-Fixture "Write-Output 'RC1_OWNER_BOUNDARY_PASS=1 FAIL=0'; exit 7"
     Run-Case 'nonzero child exit' FAIL 1 CHILD_ERROR
     Set-Fixture "[Console]::Error.WriteLine('fixture stderr'); Write-Output 'RC1_OWNER_BOUNDARY_PASS=1 FAIL=0'; exit 0"
