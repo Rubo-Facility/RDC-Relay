@@ -41,6 +41,8 @@ try{
  # Source scanning includes dynamic-key assignments when their values are quoted literals.
  # It does not claim full coverage of computed keys or actual UI rendering.
  Check ($ru.Count -gt 0 -and $en.Count -gt 0) 'both production resource catalogs load'
+ $diagKeys=@('MANAGEDOWNERRC1','OBSERVEDREADONLYRC1','FAKEONLYRC1','observedalive','observedexited','MANAGEDREADY','OBSERVEDREADY','notconnected','MANAGEDAUTH','OBSERVEDAUTH','Ready','AuthPending','unknown')
+ foreach($v in $diagKeys){$k='diagnostic.value.'+$v;Check ($ru.ContainsKey($k) -and $en.ContainsKey($k)) ('diagnostic enum localized '+$k)}
  $missingRu=@($en.Keys|Where-Object{-not $ru.ContainsKey($_)})
  $missingEn=@($ru.Keys|Where-Object{-not $en.ContainsKey($_)})
  Check ($missingRu.Count -eq 0 -and $missingEn.Count -eq 0) ('exact locale key parity; missing RU='+($missingRu -join ',')+' EN='+($missingEn -join ','))

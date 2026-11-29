@@ -110,6 +110,17 @@ foreach($ownerMode in @($false,$true)){
     $helpButton.Image=$originalArt
     $currentBitmap.Dispose();$priorBitmap.Dispose();$priorArt.Dispose();$sysIcon.Dispose()
    }
+   # Actual WinForms resizing; no system DPI or host display settings changed.
+   $dpiButton=New-Object Windows.Forms.Button
+   $dpiButton.Image=([Drawing.SystemIcons]::Question).ToBitmap()
+   $dpiButton.Add_SizeChanged($resizeHelpImage)
+   try{
+    foreach($side in @(24,36,48,18,24)){
+     $dpiButton.Size=[Drawing.Size]::new($side,$side)
+     Check ($dpiButton.Image.Height -eq $side -and $dpiButton.Image.Width -le $side -and
+      $dpiButton.Image.Width -eq [int][Math]::Floor($side*22.0/24.0)) ('Help artwork fits resized client '+$side)
+    }
+   }finally{if($dpiButton.Image){$dpiButton.Image.Dispose()};$dpiButton.Dispose()}
    $above=$helpButton.Top
    $below=$bottom.ClientSize.Height-$helpButton.Bottom
    $right=$bottom.ClientSize.Width-$helpButton.Right

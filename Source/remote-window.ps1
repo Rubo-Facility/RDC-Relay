@@ -4779,6 +4779,33 @@ if($OwnerGui){
 }
 $helpButton.ImageAlign=[Drawing.ContentAlignment]::MiddleCenter
 $helpButton.Size=if($OwnerGui){[Drawing.Size]::new(24,24)}else{[Drawing.Size]::new(32,32)}
+if($OwnerGui){
+    # Re-rasterize from the system icon on actual client-bound changes.
+    # Do not stretch a previously scaled bitmap across monitors.
+    $resizeHelpImage={
+        param($sender,$e)
+        $side=[Math]::Min(128,[Math]::Min($sender.ClientSize.Width,$sender.ClientSize.Height))
+        if($side -lt 3){return}
+        $art=[Math]::Max(1,[int][Math]::Floor($side*22.0/24.0))
+        if($sender.Image -and $sender.Image.Width -eq $art -and $sender.Image.Height -eq $side){return}
+        $next=[Drawing.Bitmap]::new($art,$side)
+        $original=([Drawing.SystemIcons]::Question).ToBitmap()
+        $graphics=[Drawing.Graphics]::FromImage($next)
+        try{
+            $graphics.InterpolationMode=[Drawing.Drawing2D.InterpolationMode]::HighQualityBicubic
+            $graphics.DrawImage($original,0,0,$art,$art)
+        }catch{$next.Dispose();throw}
+        finally{$graphics.Dispose();$original.Dispose()}
+        $prior=$sender.Image
+        $sender.Image=$next
+        if($prior){$prior.Dispose()}
+    }
+    $helpButton.Add_SizeChanged($resizeHelpImage)
+    if($helpButton.GetType().GetEvent('DpiChangedAfterParent')){
+        $helpButton.Add_DpiChangedAfterParent($resizeHelpImage)
+    }
+    $helpButton.Add_Disposed({param($sender,$e) if($sender.Image){$sender.Image.Dispose()}})
+}
 # Owner: preserve the 24px click target; the transparent 22x24 image
 # shifts only the icon artwork 1px upward while keeping native centering.
 $helpButton.Margin=if($OwnerGui){[Windows.Forms.Padding]::new(1,0,0,0)}else{[Windows.Forms.Padding]::new(0)}
@@ -7552,7 +7579,7 @@ function Get-RdcOwnerDiagnosticReport($snapshot,[string]$version,[string]$window
         @('Activity',@('working','hold','idle'))
     )){
         $v=$snapshot[$item[0]]
-        $values[$item[0]]=if($v -is [string] -and $v -cin $item[1]){Get-RdcOwnerDialogText ('diagnostic.value.'+$v) $unknown}else{$unknown}
+        $values[$item[0]]=if($v -is [string] -and $v -cin $item[1]){Get-RdcOwnerDialogText ('diagnostic.value.'+$v.Replace('_','')) $unknown}else{$unknown}
     }
     if($version -cnotmatch '\A[0-9]{1,9}(\.[0-9]{1,9}){2}( RC[1-9][0-9]{0,3})?\z'){$version=$unknown}
     if($windows -cnotmatch '\A[0-9]{1,10}(\.[0-9]{1,10}){2}\z'){$windows=$unknown}
@@ -7562,12 +7589,14 @@ function Get-RdcOwnerDiagnosticReport($snapshot,[string]$version,[string]$window
         $last=[DateTime]::new([long]$ticks,[DateTimeKind]::Utc).ToString('yyyy-MM-dd HH:mm:ss',[Globalization.CultureInfo]::InvariantCulture)+' UTC'
     }
     $hostState=if($fresh){Get-RdcOwnerDialogText 'diagnostic.value.fresh' 'Снимок получен'}else{$unknown}
+    $snapshotTime=if($fresh){$snapshot.Received.ToUniversalTime().ToString('yyyy-MM-dd HH:mm:ss',[Globalization.CultureInfo]::InvariantCulture)+' UTC'}else{$unknown}
     $requested=if($snapshot.Mode -ceq 'MANAGED_OWNER_RC1'){'latest'}else{$unknown}
     $renderer=if($gpu){Get-RdcOwnerDialogText 'diagnostic.value.gpu' 'GPU'}else{Get-RdcOwnerDialogText 'diagnostic.value.software' 'Программный'}
     $lines=@(
         ((Get-RdcOwnerDialogText 'diagnostic.relay' 'Версия RDC Relay: ')+$version)
         ((Get-RdcOwnerDialogText 'diagnostic.windows' 'Windows: ')+$windows)
         ((Get-RdcOwnerDialogText 'diagnostic.host' 'Host: ')+$hostState)
+        ((Get-RdcOwnerDialogText 'diagnostic.snapshot' 'Снимок состояния: ')+$snapshotTime)
         ((Get-RdcOwnerDialogText 'diagnostic.mode' 'Режим: ')+$values.Mode)
         ((Get-RdcOwnerDialogText 'diagnostic.requested' 'Запрошенная версия Remote: ')+$requested)
         ((Get-RdcOwnerDialogText 'diagnostic.actual' 'Фактическая версия Remote: ')+$unknown)
@@ -7627,7 +7656,8 @@ function New-RdcOwnerHelpDialog([string]$content,[string]$copyReport='') {
     $helpIcon.Name='rc1-help-question-icon'
     $helpIcon.Image=([Drawing.SystemIcons]::Question).ToBitmap()
     $helpIcon.Size=[Drawing.Size]::new(32,32)
-    $helpIcon.SizeMode=[Windows.Forms.PictureBoxSizeMode]::CenterImage
+    $helpIcon.SizeMode=[Windows.Forms.PictureBoxSizeMode]::Zoom
+    $helpIcon.Add_Disposed({param($sender,$e) if($sender.Image){$sender.Image.Dispose()}})
     $helpIcon.Margin=[Windows.Forms.Padding]::new(0,0,12,0)
     $helpIcon.TabStop=$false
     $helpIcon.AccessibleDescription=(Get-RdcOwnerDialogText 'help.dialog.iconAccessible' 'Стандартный значок вопроса.')
