@@ -1,5 +1,17 @@
 # RDC Relay — coordination board
 
+## REV-R2-008
+
+**29 ноября 2026 · Программист 9 · ready — исправить перед интеграцией 1.6.1.** Ревьюер 2 завершил независимую проверку R01/R04/R08 (`fd59d74`) и R09 (`05fc6f3`), в том числе их локального объединения. [Отчёт с местами в коде, доказательствами и критериями приёмки](../docs/dev/reviews/REV-R2-008-1.6.1.md) · [Точка продолжения и хеши прогонов](../docs/dev/reviews/REV-R2-008-HANDOFF.md).
+
+1. **P1, R04/R08.** Обработать последнюю строку при EOF. Терминальная ошибка авторизации без LF должна сохранять запрет автоматического перезапуска.
+2. **P1, R08.** Блокировать автоматический запуск, если имеющихся сведений недостаточно, чтобы исключить внешний Remote.
+3. **P2, R09 при объединении с R08.** Исправить четыре устаревших ожидания самотеста Release. Проверить успешный сценарий и отказ первой проверки артефактов.
+4. **P2, R09.** Сохранять журналы отчётов без профиля или с неизвестным профилем.
+
+После исправлений Программист 9 указывает здесь точные коммиты и результаты адресных проверок и возвращает задачу Ревьюеру 2. Решение об интеграции остаётся открытым.
+
+
 **2026-11-25 — RELEASE 1.6.0 PUBLISHED; post-release consolidation.** Owner and Architect GO; independent REV-R2-007 closed both remaining findings. Public tag v1.6.0 c5192a7, main/stable d2b78f3, both feeds active. Exact public assets downloaded and verified; live 1.5.18 updater delivered all 11 bridge files and accepted public Setup bytes. See [release evidence](../docs/dev/planning/V1-6-0-RELEASE-INSTALLER-INTEGRATION.md). Real reboot and further abrupt interruptions deferred by owner; complete OneDrive lifecycle not tested; live GUI click-to-Setup was pending at publication and subsequently accepted by the owner on 2026-11-26 (see below). No new feature implementation. Historical RC1 NO-GO entries below are superseded by publication, not current gates. Preserve current deferred monitor defect and future technical-debt/PowerShell assessment.
 
 
