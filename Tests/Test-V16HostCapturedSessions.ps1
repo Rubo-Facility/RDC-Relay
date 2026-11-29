@@ -290,7 +290,7 @@ try{
  if($job){$job.Dispose()}
  if([IO.Path]::GetFileName($root) -cnotmatch '^RDC-HOST-LOG-[a-f0-9]{32}$' -or [IO.Path]::GetDirectoryName($root) -cne [IO.Path]::GetFullPath([IO.Path]::GetTempPath()).TrimEnd([char]92)){throw 'HOST_LOG_FIXTURE_SCOPE'}
  foreach($e in Get-ChildItem -LiteralPath $root -Force){
-  if(($e.Attributes -band [IO.FileAttributes]::ReparsePoint) -or @('Logs','npx.cmd') -cnotcontains $e.Name){throw 'HOST_LOG_FIXTURE_UNKNOWN'}
+  if(($e.Attributes -band [IO.FileAttributes]::ReparsePoint) -or @('Logs','npx.cmd','emit-tail.ps1','tail.bin') -cnotcontains $e.Name -or ($e.Name -cne 'Logs' -and $e.PSIsContainer)){throw 'HOST_LOG_FIXTURE_UNKNOWN'}
  }
  if([IO.Directory]::Exists($logs)){
   foreach($e in Get-ChildItem -LiteralPath $logs -Force){
