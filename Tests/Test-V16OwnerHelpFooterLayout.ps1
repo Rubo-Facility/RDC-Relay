@@ -19,7 +19,7 @@ function Span([string]$start,[string]$end){
 }
 $createButton=Span '$helpButton = New-Object Windows.Forms.Button' '$finish.TabIndex = 0'
 $createFooter=Span '$bottom = New-Object Windows.Forms.TableLayoutPanel' '$accentOrange ='
-$attachTitle=Span '[void]$titleHost.Controls.Add($title)' '$actions = New-Object Windows.Forms.FlowLayoutPanel'
+$attachTitle=Span '[void]$titleHost.Controls.Add($title)' '$actions = if($OwnerGui)'
 $attachFooter=Span '$bottom.Controls.Add($infoHost,0,0)' '# Owner-only subtle, non-layout animation'
 Check ($src.Contains('$bottom.Height = 38') -and
  $src.Contains('$bottom.Controls.Add($hintHost,1,0)') -and
