@@ -1,8 +1,11 @@
-﻿param([Parameter(Mandatory=$true)][string]$Package,[switch]$LiveGitHub)
+﻿param([Parameter(Mandatory=$true)][string]$Package,[Parameter(Mandatory=$true)][string]$ExpectedVersion,[Parameter(Mandatory=$true)][string]$ExpectedSetupSha256)
 $ErrorActionPreference='Stop'
 $pass=0
 function Check([bool]$ok,[string]$label){if(!$ok){throw ('FAIL '+$label)};$script:pass++;'PASS '+$label}
-$asm=[Reflection.Assembly]::Load([IO.File]::ReadAllBytes((Join-Path $Package 'RDC.Relay.Setup.v1.6.0.exe')))
+. (Join-Path $PSScriptRoot 'Read-RdcTestSetupIdentity.ps1')
+$identity=Read-RdcTestSetupIdentity -Package $Package -ExpectedVersion $ExpectedVersion -ExpectedSetupSha256 $ExpectedSetupSha256
+$Package=[IO.Path]::GetDirectoryName($identity.Path)
+$asm=[Reflection.Assembly]::Load([byte[]]$identity.Bytes)
 $t=$asm.GetType('RdcOwnerStartup',$true)
 $flags=[Reflection.BindingFlags]'Static,NonPublic,Public'
 function Call($name,[object[]]$p){$a=[object[]]::new($p.Count);for($i=0;$i -lt $p.Count;$i++){$a[$i]=$p[$i].PSObject.BaseObject};$t.GetMethod($name,$flags).Invoke($null,$a)}
@@ -43,11 +46,13 @@ try{
   . ([scriptblock]::Create($f.Extent.Text))
  }
  $script:sha='a6580ebabb4cfc2928c2aee60ca134c8521f50c5'
- $script:refUrl='https://api.github.com/repos/1rubass1/RDC-Relay/git/ref/heads/stable'
- $script:manifestUrl='https://raw.githubusercontent.com/1rubass1/RDC-Relay/'+$script:sha+'/Source/full-host-update-manifest.json'
+ $script:refUrl='https://api.github.com/repos/Rubo-Facility/RDC-Relay/git/ref/heads/stable'
+ $script:manifestUrl='https://raw.githubusercontent.com/Rubo-Facility/RDC-Relay/'+$script:sha+'/Source/full-host-update-manifest.json'
  $script:refBody='{"ref":"refs/heads/stable","object":{"type":"commit","sha":"'+$script:sha+'"}}'
- $script:manifestBody='{"schema":1,"architecture":"full-host-gui","ready":true,"version":"1.6.1","tag":"v1.6.1","asset":"RDC.Relay.Setup.v1.6.1.exe","sha256":"'+('A'*64)+'","bytes":1000}'
- $OwnerGui=$true;$Preview=$true;$SelfTest=$false;$appVersion='1.6.0';$script:enableUpdateNotice=$true
+ $v=[version]$ExpectedVersion
+ $nextVersion=$v.Major.ToString()+'.'+$v.Minor+'.'+($v.Build+1)
+ $script:manifestBody=([ordered]@{schema=1;architecture='full-host-gui';ready=$true;version=$nextVersion;tag=('v'+$nextVersion);asset=('RDC.Relay.Setup.v'+$nextVersion+'.exe');sha256=('A'*64);bytes=1000}|ConvertTo-Json -Compress)
+ $OwnerGui=$true;$Preview=$true;$SelfTest=$false;$appVersion=$ExpectedVersion;$script:enableUpdateNotice=$true
  $nl=[Environment]::NewLine
  function Show-RdcUpdateNotice($version){$script:shown=$version}
  function Hide-RdcUpdateNotice{$script:shown=$null}
@@ -68,34 +73,11 @@ try{
   1..3|ForEach-Object{Update-RdcUpdateNoticePolling}
  }
  Poll
- Check ($script:calls.Count -eq 2 -and $script:calls[0] -ceq $script:refUrl -and $script:calls[1] -ceq $script:manifestUrl -and $script:shown -ceq '1.6.1') 'large-commit ref routes to pinned full Host manifest and offer'
+ Check ($script:calls.Count -eq 2 -and $script:calls[0] -ceq $script:refUrl -and $script:calls[1] -ceq $script:manifestUrl -and $script:shown -ceq $nextVersion) 'large-commit ref routes to pinned full Host manifest and offer'
  foreach($bad in @(('{"ref":"refs/heads/main","object":{"type":"commit","sha":"'+$script:sha+'"}}'),('{"ref":"refs/heads/stable","object":{"type":"tag","sha":"'+$script:sha+'"}}'),'{"ref":"refs/heads/stable","object":{"type":"commit","sha":"invalid"}}')){
   $script:refBody=$bad;Poll
   Check ($script:calls.Count -eq 1 -and !$script:shown -and $script:logs -eq 1) 'invalid ref blocks manifest'
  }
- if($LiveGitHub){
-  Add-Type -AssemblyName System.Net.Http
-  [Net.ServicePointManager]::SecurityProtocol=[Net.SecurityProtocolType]::Tls12
-  $handler=New-Object Net.Http.HttpClientHandler
-  $handler.AllowAutoRedirect=$false;$handler.UseCookies=$false;$handler.UseDefaultCredentials=$false
-  $client=New-Object Net.Http.HttpClient($handler)
-  try{
-   $client.MaxResponseContentBufferSize=256KB;$client.Timeout=[TimeSpan]::FromSeconds(8)
-   $client.DefaultRequestHeaders.UserAgent.ParseAdd('RDCRelayUpdateNotice/1.0')
-   $client.DefaultRequestHeaders.Accept.ParseAdd('application/vnd.github+json')
-   $rejected=$false
-   try{[void]$client.GetStringAsync(('https://api.github.com/repos/1rubass1/RDC-Relay/commits/'+$script:sha)).GetAwaiter().GetResult()}catch{$rejected=$true;'LARGE_DETAIL_REFUSED='+$_.Exception.Message}
-   Check $rejected 'live large preflight commit details rejected by unchanged cap'
-   $raw=$client.GetStringAsync('https://api.github.com/repos/1rubass1/RDC-Relay/git/ref/heads/release/v1.6.0-preflight').GetAwaiter().GetResult()
-   $ref=$raw|ConvertFrom-Json
-   Check ($ref.object.type -ceq 'commit' -and $ref.object.sha -ceq $script:sha -and $ref.ref -ceq 'refs/heads/release/v1.6.0-preflight') 'live compact ref resolves same large commit'
-   'REF_BYTES='+[Text.Encoding]::UTF8.GetByteCount($raw)
-   $real=$client.GetStringAsync($script:manifestUrl).GetAwaiter().GetResult()
-   Check (($real|ConvertFrom-Json).architecture -ceq 'full-host-gui') 'live pinned manifest reachable'
-   $script:refBody=($raw.Replace('refs/heads/release/v1.6.0-preflight','refs/heads/stable'))
-   $script:manifestBody=$real;Poll
-   Check ($script:calls.Count -eq 2 -and $script:calls[1] -ceq $script:manifestUrl -and $script:logs -eq 0 -and !$script:shown) 'actual ref/manifest response fixture completes passive check (inactive offer)'
-  }finally{$client.Dispose()}
- }
+ # Historical live preflight trial is preserved in Git history, not a routine gate.
 }finally{if([IO.Directory]::Exists($root)){[IO.Directory]::Delete($root,$true)}}
 'RDC_R2_006_PASS='+$pass+' FAIL=0'
