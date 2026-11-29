@@ -46,7 +46,7 @@ try{
  Check ($runtime.Contains('remoteSupervisor.PromoteObservedToManaged()') -and
         $runtime.Contains('closeGeneration++; // old read-only GUI') -and
         $hostScript.Contains('if($observer.HandoffComplete)')) 'handoff rotates GUI generation before first Host-owned Remote autostart'
- Check ($runtime.Contains('gui.MainWindowHandle') -and
+ Check ($runtime.Contains('IntPtr target=RdcOwnerActivate.FindOwnedWindow(childPid);') -and
         -not [regex]::IsMatch($runtime,'(?m)^\s*(?:Stop-Process|taskkill|gui\.Kill\()')) 'GUI duplicate path has no HWND forced termination'
  $observer=Get-Content -LiteralPath (Join-Path $src 'rc1-remote-observer.ps1') -Raw -Encoding UTF8
  $observerErrors=$null;$observerTokens=$null

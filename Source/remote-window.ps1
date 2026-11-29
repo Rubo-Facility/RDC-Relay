@@ -481,6 +481,27 @@ using System.Runtime.InteropServices;
 using System.Windows.Forms;
 
 public static class RdcNativeWindow {
+    private const string OwnerMainMarker = "RdcRelay.AuthenticatedMainWindow.v1";
+    [DllImport("user32.dll", CharSet=CharSet.Unicode, SetLastError=true)]
+    private static extern bool SetProp(IntPtr hwnd,string name,IntPtr value);
+    [DllImport("user32.dll", CharSet=CharSet.Unicode)]
+    private static extern IntPtr RemoveProp(IntPtr hwnd,string name);
+    // Selector only, not an IPC authentication token. Reapply on handle recreation.
+    public static void RegisterOwnerMainWindow(Form form) {
+        IntPtr marked=IntPtr.Zero;
+        Action mark=delegate {
+            IntPtr hwnd=form.Handle;
+            if(!SetProp(hwnd,OwnerMainMarker,new IntPtr(1)))
+                throw new InvalidOperationException("RDC_OWNER_MAIN_WINDOW_MARK_FAILED");
+            marked=hwnd;
+        };
+        form.HandleCreated+=delegate {mark();};
+        form.HandleDestroyed+=delegate {
+            if(marked!=IntPtr.Zero)RemoveProp(marked,OwnerMainMarker);
+            marked=IntPtr.Zero;
+        };
+        if(form.IsHandleCreated)mark();
+    }
     [DllImport("user32.dll")]
     public static extern bool ShowWindow(IntPtr hWnd, int nCmdShow);
 
