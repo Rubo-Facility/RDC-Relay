@@ -8,6 +8,9 @@
 
 
 
+## 2026-11-29 — R04/R08 final source-only verification (Programmer 9)
+Final feature `fd59d74` (test-only changes vs `be6df6a`) clean on STARMER. Full 54/54 1645/1645 PASS, run 86922355e50a439ab914abff1d1de74e SHA F3B0BCA607599422F753CF71120223B4F5508EA121C5A61B939EEE05356E98EA; Host capture 64/64 includes same live auth Job untouched and no second automatic launch after unresolved auth exits. Runner selftest 108/108 PASS after stale fixture count corrected, build gates 25/25. Evidence `e004900d76b38921475e15a1c406fbda82af17ec`. No actual provider outage or crash/authorization performed; no desktop setup or installed app changed. Independent review and integration with R09 retention, package qualification remain open. No release GO.
+
 ## 2026-11-29 — R04/R08 combined source and isolated regression PASS (Programmer 9)
 Owner confirmed passive auth/renewal/network observation only; no manual device verification or interference with original Remote. R04 follow-up `d514f8f`; combined R08 candidate `be6df6a` tree `46a42bd`, branch `feature/next-r08-crash-recovery`, clean isolated STARMER worktree. Independent auth renewal observation, guarded five-attempt crash-only scheduler, no live process intervention, Stop cancels pending, localized feedback. Policy 24/24, real inert Job lifecycle 58/58 including exact five launches and no sixth, R2 93/93, header 125/125, build gate 25/25; Full 54/54 1639/1639 PASS, run e35d777c43504db6805dd2a7f1d9ed59 SHA 4D1DF9D04898E0986EE94348EE6D1A040C5E148614135B49A16363BF5BE03823. Full/Release expected plan 54/59; runner/gate/selftest overlap with R09 retention needs controlled integration. [Evidence](../docs/dev/planning/NEXT-R04-R08-AUTH-RECOVERY.md) `ee0a2d8`. Actual provider launch, interactive auth/network outage, installed visual feedback and package qualification not tested; independent review required before distribution. No installer change, no release GO.
 
