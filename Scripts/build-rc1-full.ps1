@@ -26,7 +26,8 @@ if($branch -cne 'feature/v1.6-host-gui-owner-pilot' -and
    $branch -cne 'fix/rc1-r3-buffered-observer-lines' -and
    $branch -cne 'fix/rc1-tray-exit-prompt' -and
    !($branch -ceq 'integration/v1.6.0-replacement' -and $ReleaseQualification -and $QualificationVersion -ceq '1.6.0') -and
-   !($branch -ceq 'integration/next-r09-qualification' -and $ReleaseQualification -and $PublicPreflight -and $QualificationVersion -ceq '1.6.0')){
+   !($branch -ceq 'integration/next-r09-qualification' -and $ReleaseQualification -and $PublicPreflight -and $QualificationVersion -ceq '1.6.0') -and
+   !($branch -ceq 'integration/v1.6.1-qualification' -and $ReleaseQualification -and $PublicPreflight -and $QualificationVersion -ceq '1.6.1')){
  throw 'RC1_WRONG_FEATURE_BRANCH'
 }
 $src=Join-Path $repo 'Source'

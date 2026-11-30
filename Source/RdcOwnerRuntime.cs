@@ -1868,8 +1868,8 @@ void RefreshTrayMenu(){
         "Невозможно подтвердить окно RDC Relay. Remote не затронут.");
       return;
      }
-     IntPtr target=gui.MainWindowHandle;
-     if(target==IntPtr.Zero)target=RdcOwnerActivate.FindOwnedWindow(childPid);
+     // A visible MainWindowHandle may identify an auxiliary dialog.
+     IntPtr target=RdcOwnerActivate.FindOwnedWindow(childPid);
      string result=RdcOwnerActivate.OpenOwned(target,childPid);
      if(result=="ATTENTION"){
       // Windows can deny focus activation even when this is the FIRST
@@ -3369,25 +3369,29 @@ public static class RdcOwnerActivate {
  public delegate bool EnumWindowCallback(IntPtr h,IntPtr data);
  [System.Runtime.InteropServices.DllImport("user32.dll")]
  public static extern bool EnumWindows(EnumWindowCallback callback,IntPtr data);
- // Process.MainWindowHandle is zero for a legitimate hidden WinForms form.
- // Find the exact owned top-level RDC Relay window; never enumerate by name
- // alone or activate another process's window.
+ [System.Runtime.InteropServices.DllImport("user32.dll",CharSet=System.Runtime.InteropServices.CharSet.Unicode)]
+ private static extern IntPtr GetProp(IntPtr h,string name);
+ // Marker is a selector; PID/session/birth validation remains in OpenGui.
+ private static bool IsMainCaption(IntPtr h) {
+  if(GetProp(h,"RdcRelay.AuthenticatedMainWindow.v1")!=new IntPtr(1))return false;
+  var title=new System.Text.StringBuilder(160);
+  GetWindowText(h,title,title.Capacity);
+  string value=title.ToString();
+  return value=="RDC Relay" || value=="RDC Relay — Test mode" ||
+   value=="RDC Relay — режим проверки";
+ }
+ // Hidden, minimized and visible forms follow the same exact selector.
  public static IntPtr FindOwnedWindow(int expectedPid) {
   if(expectedPid<=0)return IntPtr.Zero;
   IntPtr result=IntPtr.Zero;
+  bool ambiguous=false;
   EnumWindows(delegate(IntPtr h,IntPtr data){
    uint pid=0;
-   if(GetWindowThreadProcessId(h,out pid)==0||pid!=(uint)expectedPid)return true;
-   var title=new System.Text.StringBuilder(160);
-   GetWindowText(h,title,title.Capacity);
-   // A modal About/Journal window must not be mistaken for the main GUI.
-   // Owner GUI changes its caption after authenticated HELLO.
-   // Accept only the release-specific top-level main window, never the
-   // versionless About/Journal modal or another titled window in the PID.
-   if(!title.ToString().StartsWith("RDC Relay 1.6.0 RC1",StringComparison.Ordinal))return true;
-   result=h;return false;
+   if(GetWindowThreadProcessId(h,out pid)==0||pid!=(uint)expectedPid||!IsMainCaption(h))return true;
+   if(result!=IntPtr.Zero){ambiguous=true;return false;}
+   result=h;return true;
   },IntPtr.Zero);
-  return result;
+  return ambiguous?IntPtr.Zero:result;
  }
  [System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Sequential)]
  public struct FlashInfo {
@@ -3400,6 +3404,7 @@ public static class RdcOwnerActivate {
   uint windowPid=0;
   if(GetWindowThreadProcessId(handle,out windowPid)==0 ||
      windowPid!=(uint)expectedPid)return "NOT_OWNED";
+  if(!IsMainCaption(handle))return "NO_WINDOW";
   // Restore only when minimized/hidden. An already visible GUI is not
   // forcibly repositioned or made topmost, especially over fullscreen apps.
   if(IsIconic(handle)||!IsWindowVisible(handle))ShowWindow(handle,9);
