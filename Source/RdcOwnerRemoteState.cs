@@ -244,6 +244,25 @@ public sealed class RdcOwnerRemoteState {
   if(diagnostics.Count==32)diagnostics.Dequeue();
   diagnostics.Enqueue(line.Length>140?line.Substring(0,140):line);
  }
+ // Power changes revoke presentation evidence, not process identity or
+ // permissions. Acquisition must independently fence stale log records
+ // before publishing any subsequent Ready or tool activity observation.
+ public const string PowerUnconfirmedDetail="Remote power transition; awaiting new connectivity evidence";
+ public void InvalidatePowerEvidence(){
+  lock(sync){
+   if(!sourceIsReal||!observedAlive)return;
+   bool changed=activeToolCalls!=0||activityHoldUntilUtc!=DateTime.MinValue||
+    lastToolMarkerUtc!=DateTime.MinValue||lastToolCompletedUtc!=DateTime.MinValue||toolFault;
+   ResetToolActivity();
+   if(state=="Ready"||(state=="Reconnecting"&&
+      status=="Remote channel unconfirmed; awaiting new connectivity evidence")){
+    state="Reconnecting";status=PowerUnconfirmedDetail;changed=true;
+   }
+   // Preserve Fault/AuthPending, stopped intent, PID, log cursor/epoch,
+   // ownership and explicit control capability. Do not invent tool results.
+   if(changed){revision++;AddDiagnostic("Power boundary invalidated previous Remote evidence");}
+  }
+ }
  public void NoteHostEvent(string message){
   lock(sync){revision++;AddDiagnostic(message??"");}
  }
