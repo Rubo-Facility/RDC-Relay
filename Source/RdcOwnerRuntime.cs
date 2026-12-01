@@ -82,7 +82,8 @@ public sealed class RdcOwnerToolJournal {
  static readonly System.Text.RegularExpressions.Regex param=
   new System.Text.RegularExpressions.Regex(
    @"(?<!\\)""(?<key>file_path|path|directory|command)""\s*:\s*""(?<value>(?:\\.|[^""\\]){1,260})""");
- public void Reset(){pending.Clear();order.Clear();nextNumber=0;}
+ public void ClearPending(){pending.Clear();order.Clear();}
+ public void Reset(){ClearPending();nextNumber=0;}
  static string SafeTarget(string tool,string args){
   if(args==null||args.Length>8192)return "";
   // Numeric PID is bounded metadata; never echo stdout or process arguments.
@@ -1226,6 +1227,43 @@ public sealed class RdcOwnerRuntime : IDisposable {
  int trialReopensRemaining=0;
  readonly RdcOwnerRemoteState remoteSupervisor=new RdcOwnerRemoteState();
  readonly RdcOwnerToolJournal toolJournal=new RdcOwnerToolJournal();
+ RdcOwnerPowerEvidenceFence powerFence;
+ RdcOwnerPowerEvidenceFence PowerFence {get{if(powerFence==null)powerFence=new RdcOwnerPowerEvidenceFence();return powerFence;}}
+ RdcOwnerPowerEvidenceFence.StreamToken managedPowerStream;
+ // Native callback records a boundary without waiting on the IPC gate.
+ // The packed revision/last state cannot lose a suspend followed by resume.
+ long powerNotice,powerApplied;
+ void QueuePowerBoundary(bool entering){
+  long before,after;
+  do{
+   before=Interlocked.Read(ref powerNotice);
+   after=unchecked((before&~1L)+2L)|(entering?1L:0L);
+  }while(Interlocked.CompareExchange(ref powerNotice,after,before)!=before);
+ }
+ // All consumers serialize under the existing Host gate. Keep raw framing
+ // intact and invalidate proof before subsequent parser/IPC observations.
+ void ApplyPendingPowerBoundary(){
+  long notice=Interlocked.Read(ref powerNotice);
+  if(notice==powerApplied)return;
+  PowerFence.PowerBoundary((notice&1L)!=0);
+  managedReadyEvidenceUtc=DateTime.MinValue;
+  managedSessionRenewedUtc=DateTime.MinValue;
+  managedQuotaIdleAccount="";
+  ClearManagedDeliveryRecovery();
+  managedStatusWriteDebugFingerprint="";
+  if(managedRecovery!=null)managedRecovery.ObserveReady(RecoveryNow(),false);
+  toolJournal.ClearPending();
+  remoteSupervisor.InvalidatePowerEvidence();
+  if(managedMode&&(managedState=="Ready"||
+    (managedState=="Reconnecting"&&managedDetail=="Remote channel unconfirmed; awaiting new connectivity evidence"))){
+   managedState="Reconnecting";managedDetail=RdcOwnerRemoteState.PowerUnconfirmedDetail;
+  }
+  powerApplied=notice;
+ }
+ bool PowerSuspended(){ApplyPendingPowerBoundary();return powerFence!=null&&powerFence.IsSuspended;}
+ public long ObservedPowerBoundary {
+  get{lock(gate){ApplyPendingPowerBoundary();return powerApplied;}}
+ }
  bool observedMode=false,managedMode=false,reopenAfterModeChange=false,autoStartPending=false;
  DateTime nextAutoStartUtc=DateTime.MinValue;
  DateTime nextTrayQuotaCheckUtc=DateTime.MinValue;
@@ -1318,13 +1356,13 @@ public sealed class RdcOwnerRuntime : IDisposable {
  string managedDeliveryRecoveryAccount="",managedDeliveryRecoveryDevice="";
  string managedStatusWriteDebugFingerprint="";
  string SelectQuotaAccount(bool freshOnly){
-  if(!managedMode||observedMode||trialRoot!=null||disposed||exitRequested||WindowsEnding||
+  if((powerFence!=null&&powerFence.IsQuarantined)||!managedMode||observedMode||trialRoot!=null||disposed||exitRequested||WindowsEnding||
      accountLogoutProcess!=null||accountSwitchFaultLatched||managedProcess==null)return "";
   return RdcOwnerQuotaIdentity.Select(true,managedProcess.Running,false,false,
    managedState,managedDetail,managedAccount,managedQuotaIdleAccount,freshOnly);
  }
- public string ActiveManagedAccount {get{lock(gate){return SelectQuotaAccount(true);}}}
- public string QuotaManagedAccount {get{lock(gate){return SelectQuotaAccount(false);}}}
+ public string ActiveManagedAccount {get{lock(gate){ApplyPendingPowerBoundary();return SelectQuotaAccount(true);}}}
+ public string QuotaManagedAccount {get{lock(gate){ApplyPendingPowerBoundary();return SelectQuotaAccount(false);}}}
  public int QuotaGuiOpenGeneration {get{lock(gate){return guiStarts;}}}
  public RdcOwnerRuntime(string root,bool fakeOnly):this(root,fakeOnly,null,false,0,false){}
  public RdcOwnerRuntime(string root,bool fakeOnly,string isolatedTrialRoot):this(root,fakeOnly,isolatedTrialRoot,false,30,false){}
@@ -1463,6 +1501,7 @@ public sealed class RdcOwnerRuntime : IDisposable {
     if(WindowsEnding)return;
     lock(gate){
      if(WindowsEnding)return;
+     ApplyPendingPowerBoundary();
      RefreshGui();
      // Cooperative same-logon Setup handoff. The Host itself authorizes its
      // idle exit, never accepting PID/name-based termination from Setup.
@@ -1540,6 +1579,8 @@ public sealed class RdcOwnerRuntime : IDisposable {
      }
     }
    };
+   // NEXT-R02: leave QueuePowerBoundary disconnected until the Architect
+   // accepts the same-generation recovery policy and boundary ordering.
    endSessionWindow=new RdcOwnerEndSessionWindow(ConfirmWindowsEndSession);
    if(trialRoot!=null)trialClock.Start();
    pulse.Start();
@@ -1985,6 +2026,7 @@ void RefreshTrayMenu(){
  // transition away from an EXTERNAL Remote; failure preserves the GUI.
  public bool TryAutoStartManagedRemote(){
   lock(gate){
+   if(PowerSuspended())return false;
    if(disposed||exitRequested||WindowsEnding||observedMode||!managedMode||accountLogoutProcess!=null||
       accountSwitchFaultLatched||!String.IsNullOrEmpty(managedAuthFailure)||!guiAuthenticated||guiState!="CONNECTED"||reopenAfterModeChange)return false;
    if(!RdcOwnerAutoConnectPreference.Enabled(RdcOwnerAutoConnectPreference.CurrentPath)){autoStartPending=false;return false;}
@@ -2016,6 +2058,7 @@ void RefreshTrayMenu(){
  // Remote. Unknown WMI state is fail-closed and keeps Adopted read-only.
  public bool CanPromoteObservedRemote(){
   lock(gate){
+   if(PowerSuspended())return false;
    if(disposed||!observedMode||managedMode||trialRoot!=null||exitRequested||WindowsEnding)return false;
    try{if(AnotherLegacyShell())return false;RequireRemoteAbsence(ScanExternalRemote());return true;}
    catch{return false;}
@@ -2157,6 +2200,7 @@ void RefreshTrayMenu(){
  }
  void StartManagedRemote(){StartManagedRemoteCore();}
  void StartManagedRemoteCore(){
+  if(PowerSuspended())throw new InvalidOperationException("RC1_POWER_SUSPENDED");
   if(!managedMode||observedMode||exitRequested||WindowsEnding||accountLogoutProcess!=null)
    throw new InvalidOperationException("RC1_NOT_MANAGED");
   if(managedProcess!=null && managedProcess.Running)
@@ -2210,6 +2254,8 @@ void RefreshTrayMenu(){
    FinishManagedLog(3000);
    managedProcess.Dispose();managedProcess=null;
   }
+  if(PowerSuspended())throw new InvalidOperationException("RC1_POWER_SUSPENDED");
+  var permit=PowerFence.PrepareNewStream();
   var child=new RdcOwnerManagedProcess();
   managedExitReported=false;managedCaptureSummaryReported=false;
   managedAuthPendingObserved=false;managedLaunchRollback=false;
@@ -2226,8 +2272,12 @@ void RefreshTrayMenu(){
    sink=sessions.Begin();began=true;
    if(WindowsEnding)throw new InvalidOperationException("RC1_WINDOWS_ENDING");
    if(requireAbsence!=null)requireAbsence();
+   if(PowerSuspended())throw new InvalidOperationException("RC1_POWER_SUSPENDED");
    child.StartCaptured(npx,"--yes @wonderwhy-er/desktop-commander@latest remote",sourceRoot);
    managedProcess=child;managedLogSessions=sessions;
+   ApplyPendingPowerBoundary();
+   managedPowerStream=PowerFence.AttachVerifiedNewStream(permit);
+   if(managedPowerStream==null)managedPowerStream=PowerFence.AttachUnverifiedStream();
    managedAuthFailure="";managedSessionRenewedUtc=DateTime.MinValue;
    managedRecoveryIntent=true;managedRecoveryExitEligible=false;managedRecoveryAuthPending=false;managedRecoveryBlocked=false;managedRecoveryFinalUncertain=false;
    managedLogPump=new RdcOwnerLogPump(child.ReadCaptured,sink);
@@ -2347,6 +2397,8 @@ void RefreshTrayMenu(){
   }
   managedLogSessions=null;managedLogPump=null;managedSessionAccepted=false;
   managedLogStream.Reset();
+  if(powerFence!=null)powerFence.Detach();
+  managedPowerStream=null;
  }
  // Only Host-owned Remote can be switched. The old Job must be fully
  // drained before official logout: never revoke a borrowed/adopted session.
@@ -2396,6 +2448,7 @@ void RefreshTrayMenu(){
   }
  }
  void AdvanceManagedAccountSwitch(){
+  if(PowerSuspended())return;
   if(WindowsEnding)return;
   if(accountLogoutProcess==null||accountSwitchFaultLatched)return;
   bool logoutConfirmed=false;
@@ -2835,6 +2888,7 @@ void RefreshTrayMenu(){
  }
  // Serialized Host tick; launch is the existing guarded StartManagedRemote.
  void AdvanceManagedCrashRecovery(long now,Action launch){
+  if(PowerSuspended())return;
   if(disposed||exitRequested||WindowsEnding||!managedMode||observedMode||trialRoot!=null||
      accountLogoutProcess!=null||accountSwitchFaultLatched){
    CancelManagedRecovery();return;
@@ -2869,6 +2923,7 @@ void RefreshTrayMenu(){
   }finally{managedRecoveryLaunch=false;}
  }
  void RefreshManagedRemote(){
+  ApplyPendingPowerBoundary();
   if(accountLogoutProcess!=null||accountSwitchFaultLatched)return;
   if(!managedMode||managedProcess==null||!managedProcess.HasStarted)return;
   if(!managedProcess.Running){
@@ -2983,12 +3038,23 @@ void RefreshTrayMenu(){
   }
  }
  void AcceptManagedBytes(byte[] buffer,int read){
+    ApplyPendingPowerBoundary();
+    if(managedPowerStream==null)managedPowerStream=PowerFence.AttachUnverifiedStream();
     string[] lines=managedLogStream.Feed(buffer,0,read);
     if(lines.Length==0)return;
     // Process every bounded log-chunk marker, including concurrent calls.
     // The store keeps only the last 64 sanitized entries for the GUI.
     for(int i=0;i<lines.Length;i++){
+     ApplyPendingPowerBoundary();
      string cleanLine=ManagedConsoleLine(lines[i]);
+     if(PowerFence.IsQuarantined){
+      string boundaryNext;
+      string boundaryMarker=SafeRemoteMarker(cleanLine,out boundaryNext);
+      // An uncertain authorization-pending line cannot grant readiness,
+      // but it must inhibit automatic launch following this producer's exit.
+      if(boundaryNext=="AuthPending")managedRecoveryAuthPending=true;
+      if(PowerFence.Classify(managedPowerStream,boundaryMarker,boundaryNext)!=RdcOwnerPowerRecordDisposition.Apply)continue;
+     }
      // v0.3.4 emits adjacent debug and public messages for one failed online write.
      // Retain the first, even across chunks; a standalone public message is valid.
      string statusLine=RemoteStatusText(cleanLine);
@@ -3078,7 +3144,13 @@ void RefreshTrayMenu(){
  public void UpdateObservedRemote(bool alive,string state,string detail){
   lock(gate){
    if(disposed||!observedMode)return;
-   string before=(string)remoteSupervisor.Snapshot()["state"];
+   ApplyPendingPowerBoundary();
+   var previous=remoteSupervisor.Snapshot();
+   string before=(string)previous["state"];
+   if(alive&&powerFence!=null&&powerFence.IsQuarantined&&state=="Ready"){
+    state=before=="Fault"||before=="AuthPending"?before:"Reconnecting";
+    detail=state=="Reconnecting"?RdcOwnerRemoteState.PowerUnconfirmedDetail:(string)previous["status"];
+   }
    remoteSupervisor.UpdateObservedReadOnly(alive,state,detail);
    if(before!=state)Append("remote","observed state: "+state);
   }
@@ -3090,6 +3162,8 @@ void RefreshTrayMenu(){
   lock(gate){
    if(disposed||!observedMode)return;
    string next;
+   ApplyPendingPowerBoundary();
+   if(powerFence!=null&&powerFence.IsQuarantined)return;
    string category=SafeRemoteMarker(raw??"",out next);
    if(!category.StartsWith("Remote tool ",StringComparison.Ordinal))return;
    string safe=toolJournal.Format(raw,category);
@@ -3101,6 +3175,9 @@ void RefreshTrayMenu(){
  public void ObservedMarker(string marker){
   lock(gate){
    if(disposed||!observedMode)return;
+   ApplyPendingPowerBoundary();
+   if(powerFence!=null&&powerFence.IsQuarantined&&marker!="Remote channel unavailable"&&
+      marker!="Remote start failed"&&marker!="Remote launcher replaced")return;
    remoteSupervisor.AddObservedMarker(marker);
    Append("remote",marker);
   }
@@ -3114,6 +3191,7 @@ void RefreshTrayMenu(){
   }
  }
  bool HasRecentManagedRenewal(DateTime now){
+  if(powerFence!=null&&powerFence.IsQuarantined)return false;
   return managedMode&&!observedMode&&managedProcess!=null&&managedProcess.Running&&!managedProcess.StopRequested&&
    !WindowsEnding&&accountLogoutProcess==null&&!accountSwitchFaultLatched&&
    String.IsNullOrEmpty(managedAuthFailure)&&managedState!="AuthPending"&&!managedParserFault&&
@@ -3121,6 +3199,7 @@ void RefreshTrayMenu(){
    !ManagedReadyEvidenceExpired(now,managedSessionRenewedUtc);
  }
  Dictionary<string,object> Snapshot(){
+  ApplyPendingPowerBoundary();
   var observed=remoteSupervisor.Snapshot();
   // Short-lived authentication observation independent of channel state.
   // Do not use this display-only evidence for capability/quota decisions.
@@ -3168,6 +3247,7 @@ void RefreshTrayMenu(){
  }
  string Dispatch(Dictionary<string,object> request,int osPid,int osSession) {
   lock(gate){
+   ApplyPendingPowerBoundary();
    RefreshGui();
    string requestId=RdcOwnerWire.String(request,"requestId");
    if(String.IsNullOrEmpty(requestId)||requestId.Length>64)return Error("","INVALID_REQUEST_ID");
@@ -3238,6 +3318,8 @@ void RefreshTrayMenu(){
      return Error(requestId,"REMOTE_ACTION_USER_CONFIRMATION_REQUIRED");
     if(accountLogoutProcess!=null)return Error(requestId,"ACCOUNT_CHANGE_IN_PROGRESS");
     if(action=="UPDATE")return Error(requestId,"REMOTE_ACTION_NOT_SAFELY_IMPLEMENTED");
+    if(PowerSuspended()&&(action=="START"||action=="RECONNECT"||action=="SWITCH_ACCOUNT"))
+     return Error(requestId,"RC1_POWER_SUSPENDED");
     try{
      if(action=="SWITCH_ACCOUNT")BeginManagedAccountSwitch();
      else if(action=="START")StartManagedRemote();

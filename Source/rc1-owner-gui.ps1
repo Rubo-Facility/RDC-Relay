@@ -302,6 +302,9 @@ function Get-Rc1OwnerConnectionText([string]$state,[string]$detail,[bool]$observ
    break
   }
   'Reconnecting' {
+   if($detail -ceq 'Remote power transition; awaiting new connectivity evidence'){
+    (Get-RdcOwnerUiText 'owner.connection.detail.powerUnconfirmed' 'Connection after power transition unconfirmed');break
+   }
    if($observed){(Get-RdcOwnerUiText 'owner.connection.detail.reconnecting.observed' 'Проверка связи; только наблюдение')}
    elseif($detail -ceq 'Remote status update failed'){(Get-RdcOwnerUiText 'owner.connection.detail.statusUpdateFailed' 'Status update failed; awaiting evidence')}
    else{(Get-RdcOwnerUiText 'owner.connection.detail.reconnecting.managed' 'Восстановление связи')}
