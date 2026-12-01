@@ -50,6 +50,13 @@ Put $r 'managedRecovery' $recovery
 Feed $r 'Desktop Commander Remote is con'
 Boundary $r $true;Boundary $r $false
 Check ($r.ObservedPowerBoundary -eq 4) 'coalesced suspend and wake retained'
+$deadline=[long](Get $r 'powerResumeNotBefore')
+Check ((Invoke-Private $r 'PowerAutomaticLaunchDeferred' @([long]($deadline-1))) -and !(Invoke-Private $r 'PowerAutomaticLaunchDeferred' @($deadline))) 'automatic launches wait for monotonic wake grace'
+$epoch=[long](Invoke-Private $r 'RequirePowerActionEpoch' @())
+Check ($epoch -eq 4) 'explicit action allowed during wake grace'
+Boundary $r $true;Boundary $r $false
+$denied='';try{[void](Invoke-Private $r 'RequireUnchangedPowerAction' @($epoch))}catch{$denied=$_.Exception.GetBaseException().Message}
+Check ($denied -ceq 'RC1_POWER_TRANSITION') 'coalesced boundary rejects in-flight action epoch'
 Check ($s.Snapshot().state -ceq 'Reconnecting' -and $s.Snapshot().status -ceq [RdcOwnerRemoteState]::PowerUnconfirmedDetail) 'runtime revokes supervisor and managed readiness'
 Check ((Get $r 'managedState') -ceq 'Reconnecting' -and (Get $r 'managedReadyEvidenceUtc') -eq [DateTime]::MinValue -and (Get $r 'managedSessionRenewedUtc') -eq [DateTime]::MinValue) 'private readiness and renewal revoked'
 Check ((Get $r 'managedQuotaIdleAccount') -ceq '' -and (Get $r 'managedDeliveryRecoveryAccount') -ceq '' -and $r.QuotaManagedAccount -ceq '') 'quota eligibility and targeted recovery cleared'
@@ -66,6 +73,10 @@ Feed $r ("Device ready:"+[char]10)
 Check ($s.Snapshot().status -ceq 'Remote session expired') 'late Ready cannot override terminal auth'
 Boundary $r $true
 Check (!$r.TryAutoStartManagedRemote()) 'automatic startup paused before any launch route'
+$denied='';try{[void](Invoke-Private $r 'ReconnectManagedRemote' @())}catch{$denied=$_.Exception.GetBaseException().Message}
+Check ($denied -ceq 'RC1_POWER_SUSPENDED') 'reconnect denies before prerequisite or stop path'
+$denied='';try{[void](Invoke-Private $r 'BeginManagedAccountSwitch' @())}catch{$denied=$_.Exception.GetBaseException().Message}
+Check ($denied -ceq 'RC1_POWER_SUSPENDED') 'account switch denies before stop or logout path'
 Check ($s.Snapshot().status -ceq 'Remote session expired') 'second boundary preserves terminal auth'
 $o=New-Fixture $true;$r=$o.R;$s=$o.S
 $ob=@{State='Ready';Detail='fixture';LastReadyProofTicks=[DateTime]::UtcNow.Ticks;MissingSinceTicks=42L;PendingLines=[string[]]@('Desktop Commander Remote is connected','Channel closed','Desktop Commander Remote is connected');PendingLineIndex=0}

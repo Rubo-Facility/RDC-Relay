@@ -1207,6 +1207,11 @@ public sealed class RdcOwnerCrashRecovery {
   if(!Pending||now<due||Exhausted)return false;
   due=-1;Attempts++;return true;
  }
+ // Host may return a reservation only after a proven pre-spawn power refusal.
+ public bool DeferUnstarted(long now){
+  if(Pending||Exhausted||Attempts<=0)return false;
+  Attempts--;due=now;readySince=-1;return true;
+ }
  public void Block(){due=-1;readySince=-1;Exhausted=true;}
  public bool ObserveReady(long now,bool ready){
   if(!ready){readySince=-1;return false;}
@@ -1233,6 +1238,10 @@ public sealed class RdcOwnerRuntime : IDisposable {
  // Native callback records a boundary without waiting on the IPC gate.
  // The packed revision/last state cannot lose a suspend followed by resume.
  long powerNotice,powerApplied;
+ // A wake grace period delays automatic launches only. Manual Stop is
+ // never delayed; a living owned Job is never restarted by this policy.
+ const int PowerResumeGraceSeconds=15;
+ long powerResumeNotBefore;
  void QueuePowerBoundary(bool entering){
   long before,after;
   do{
@@ -1246,6 +1255,7 @@ public sealed class RdcOwnerRuntime : IDisposable {
   long notice=Interlocked.Read(ref powerNotice);
   if(notice==powerApplied)return;
   PowerFence.PowerBoundary((notice&1L)!=0);
+  if((notice&1L)==0)powerResumeNotBefore=RecoveryNow()+PowerResumeGraceSeconds;
   managedReadyEvidenceUtc=DateTime.MinValue;
   managedSessionRenewedUtc=DateTime.MinValue;
   managedQuotaIdleAccount="";
@@ -1261,6 +1271,17 @@ public sealed class RdcOwnerRuntime : IDisposable {
   powerApplied=notice;
  }
  bool PowerSuspended(){ApplyPendingPowerBoundary();return powerFence!=null&&powerFence.IsSuspended;}
+ bool PowerAutomaticLaunchDeferred(long now){return PowerSuspended()||now<powerResumeNotBefore;}
+ long RequirePowerActionEpoch(){
+  if(PowerSuspended())throw new InvalidOperationException("RC1_POWER_SUSPENDED");
+  return powerApplied;
+ }
+ void RequireUnchangedPowerAction(long epoch){
+  if(RequirePowerActionEpoch()!=epoch)throw new InvalidOperationException("RC1_POWER_TRANSITION");
+ }
+ static bool IsPowerActionRefusal(Exception error){
+  return error is InvalidOperationException&&(error.Message=="RC1_POWER_SUSPENDED"||error.Message=="RC1_POWER_TRANSITION");
+ }
  public long ObservedPowerBoundary {
   get{lock(gate){ApplyPendingPowerBoundary();return powerApplied;}}
  }
@@ -1683,6 +1704,7 @@ public sealed class RdcOwnerRuntime : IDisposable {
 void RefreshTrayMenu(){
   if(trayMenu==null)return;
   lock(gate){
+   bool suspendedNow=PowerSuspended();
    bool running=false;
    try{running=managedMode&&managedProcess!=null&&managedProcess.Running;}catch{}
    trayMenu.Refresh(managedMode,observedMode,running,managedState=="Ready",
@@ -1690,6 +1712,10 @@ void RefreshTrayMenu(){
     RdcOwnerTrayQuotaPreference.Enabled(RdcOwnerTrayQuotaPreference.CurrentPath),
     RdcOwnerTrayAutoUpdatePreference.Enabled(RdcOwnerTrayAutoUpdatePreference.CurrentPath),
     RdcOwnerAutoConnectPreference.Enabled(RdcOwnerAutoConnectPreference.CurrentPath),RecoveryPending);
+    if(suspendedNow){
+     trayMenu.ReconnectItem.Enabled=false;trayMenu.SwitchItem.Enabled=false;
+     if(!running&&!RecoveryPending)trayMenu.StartStopItem.Enabled=false;
+    }
     string locale=RdcUiLanguage.Current;
     var labels=RdcUiLanguage.LoadResources(sourceRoot,locale);
     trayMenu.ApplyLanguage(locale,labels);
@@ -1824,9 +1850,10 @@ void RefreshTrayMenu(){
     RefreshTrayMenu();return;
    }
    try{
+    if(command!="STOP")RequirePowerActionEpoch();
     if(command=="START")StartManagedRemote();
     else if(command=="STOP")StopManagedRemote();
-    else if(command=="RECONNECT"){ResolvePinnedNpx();StopManagedRemote();StartManagedRemote();}
+    else if(command=="RECONNECT")ReconnectManagedRemote();
     else BeginManagedAccountSwitch();
     Append("remote","tray user confirmed managed action: "+command);
    }catch(Exception failure){
@@ -2026,13 +2053,15 @@ void RefreshTrayMenu(){
  // transition away from an EXTERNAL Remote; failure preserves the GUI.
  public bool TryAutoStartManagedRemote(){
   lock(gate){
-   if(PowerSuspended())return false;
+   if(PowerAutomaticLaunchDeferred(RecoveryNow()))return false;
    if(disposed||exitRequested||WindowsEnding||observedMode||!managedMode||accountLogoutProcess!=null||
       accountSwitchFaultLatched||!String.IsNullOrEmpty(managedAuthFailure)||!guiAuthenticated||guiState!="CONNECTED"||reopenAfterModeChange)return false;
    if(!RdcOwnerAutoConnectPreference.Enabled(RdcOwnerAutoConnectPreference.CurrentPath)){autoStartPending=false;return false;}
    if(managedProcess!=null&&managedProcess.Running){autoStartPending=false;return true;}
    try{StartManagedRemoteCore();autoStartPending=false;return true;}
    catch(Exception problem){
+    // The automatic boot intent survives a known refusal before spawning.
+    if(IsPowerActionRefusal(problem)){autoStartPending=true;return false;}
     string code=problem.Message??"";
     bool external=(code=="RC1_EXISTING_REMOTE_ADOPTED_NO_DUPLICATE"||
       code=="RC1_LEGACY_GUI_STILL_ACTIVE"||code=="RC1_EXTERNAL_REMOTE_SCAN_UNAVAILABLE"||
@@ -2066,9 +2095,11 @@ void RefreshTrayMenu(){
  }
  public bool PromoteObservedRemoteToManaged(){
   lock(gate){
+   if(PowerAutomaticLaunchDeferred(RecoveryNow()))return false;
+   long powerEpoch=powerApplied;
    if(!CanPromoteObservedRemote())return false;
    // Recheck immediately before changing modes; never import old PID.
-   try{if(AnotherLegacyShell())return false;RequireRemoteAbsence(ScanExternalRemote());}
+   try{if(AnotherLegacyShell())return false;RequireRemoteAbsence(ScanExternalRemote());RequireUnchangedPowerAction(powerEpoch);}
    catch{return false;}
    remoteSupervisor.PromoteObservedToManaged();
    observedMode=false;managedMode=true;reopenAfterModeChange=true;
@@ -2199,8 +2230,18 @@ void RefreshTrayMenu(){
   RequireRemoteAbsence(ScanExternalRemote());
  }
  void StartManagedRemote(){StartManagedRemoteCore();}
+ void ReconnectManagedRemote(){
+  long powerEpoch=RequirePowerActionEpoch();
+  ResolvePinnedNpx(); // No stop if the next launch dependency is missing.
+  RequireUnchangedPowerAction(powerEpoch);
+  StopManagedRemote();
+  RequireUnchangedPowerAction(powerEpoch);
+  StartManagedRemote();
+ }
  void StartManagedRemoteCore(){
-  if(PowerSuspended())throw new InvalidOperationException("RC1_POWER_SUSPENDED");
+  long powerEpoch=RequirePowerActionEpoch();
+  if(managedRecoveryLaunch&&RecoveryNow()<powerResumeNotBefore)
+   throw new InvalidOperationException("RC1_POWER_TRANSITION");
   if(!managedMode||observedMode||exitRequested||WindowsEnding||accountLogoutProcess!=null)
    throw new InvalidOperationException("RC1_NOT_MANAGED");
   if(managedProcess!=null && managedProcess.Running)
@@ -2241,6 +2282,7 @@ void RefreshTrayMenu(){
   }
   // The capture path rechecks after prerequisites/old-capture finalization,
   // before recovering logs and again immediately before spawning.
+  RequireUnchangedPowerAction(powerEpoch);
   StartManagedCaptureWithDiagnostics(npx,logRoot,observations.ToArray(),RequireManagedLaunchExternalAbsence);
  }
  // The production caller has already verified the no-external-Remote gate.
@@ -2248,13 +2290,16 @@ void RefreshTrayMenu(){
  void StartManagedCapture(string npx,string logRoot){StartManagedCaptureWithDiagnostics(npx,logRoot,null,null);}
  void StartManagedCaptureWithDiagnostics(string npx,string logRoot,string[] observations,Action requireAbsence){
   if(WindowsEnding)throw new InvalidOperationException("RC1_WINDOWS_ENDING");
-  if(managedProcess!=null){
+  long powerEpoch=RequirePowerActionEpoch();
+  // Retain the completed predecessor until a replacement has started.
+  // A pre-spawn power refusal must not destroy the verified exit admission.
+  var retired=managedProcess;
+  if(retired!=null){
    int oldExit;
-   if(!managedProcess.TryGetCompletedExitCode(out oldExit))throw new InvalidOperationException("RC1_OWNED_REMOTE_ALREADY_RUNNING");
+   if(!retired.TryGetCompletedExitCode(out oldExit))throw new InvalidOperationException("RC1_OWNED_REMOTE_ALREADY_RUNNING");
    FinishManagedLog(3000);
-   managedProcess.Dispose();managedProcess=null;
   }
-  if(PowerSuspended())throw new InvalidOperationException("RC1_POWER_SUSPENDED");
+  RequireUnchangedPowerAction(powerEpoch);
   var permit=PowerFence.PrepareNewStream();
   var child=new RdcOwnerManagedProcess();
   managedExitReported=false;managedCaptureSummaryReported=false;
@@ -2272,9 +2317,10 @@ void RefreshTrayMenu(){
    sink=sessions.Begin();began=true;
    if(WindowsEnding)throw new InvalidOperationException("RC1_WINDOWS_ENDING");
    if(requireAbsence!=null)requireAbsence();
-   if(PowerSuspended())throw new InvalidOperationException("RC1_POWER_SUSPENDED");
+   RequireUnchangedPowerAction(powerEpoch);
    child.StartCaptured(npx,"--yes @wonderwhy-er/desktop-commander@latest remote",sourceRoot);
    managedProcess=child;managedLogSessions=sessions;
+   if(retired!=null)retired.Dispose();
    ApplyPendingPowerBoundary();
    managedPowerStream=PowerFence.AttachVerifiedNewStream(permit);
    if(managedPowerStream==null)managedPowerStream=PowerFence.AttachUnverifiedStream();
@@ -2294,9 +2340,11 @@ void RefreshTrayMenu(){
    remoteSupervisor.ManagedStatus(child.Pid,true,managedState,managedDetail);
    autoStartPending=false;
    Append("remote","new Host-owned Remote launched in verified private Job");
-  }catch{
+  }catch(Exception failure){
    // A failure after spawn must never abandon an untracked private Job.
    if(!child.HasStarted){
+    // Only the known power refusal preserves the old completed Job.
+    if(!IsPowerActionRefusal(failure)&&retired!=null){retired.Dispose();managedProcess=null;}
     var launchInfo=new RdcOwnerFailedSessionInfo{LaunchFailed=true,PrerequisiteObservations=managedPrerequisiteObservations};
     managedCompletionKind="launch_failed";
     managedAttemptSummary=RdcOwnerLogSessions.AttemptDiagnostics("launch_failed",false,launchInfo);
@@ -2304,6 +2352,8 @@ void RefreshTrayMenu(){
     finally{if(sessions!=null)sessions.Dispose();child.Dispose();}
     throw;
    }
+   // A started replacement is now the only possible live owned Job.
+   if(retired!=null){retired.Dispose();if(managedProcess==retired)managedProcess=null;}
    managedLaunchRollback=true;
    bool stopped=false;
    try{stopped=child.StopOwnedOnly(10000);}catch{}
@@ -2404,6 +2454,7 @@ void RefreshTrayMenu(){
  // drained before official logout: never revoke a borrowed/adopted session.
  // Running logout gets its own private Job and the Host stays alive.
  void BeginManagedAccountSwitch(){
+  long powerEpoch=RequirePowerActionEpoch();
   if(disposed||exitRequested||WindowsEnding||observedMode||!managedMode||trialRoot!=null||
      accountLogoutProcess!=null||accountSwitchFaultLatched||
      managedProcess==null||!managedProcess.Running||managedState!="Ready")
@@ -2413,6 +2464,7 @@ void RefreshTrayMenu(){
    throw new InvalidOperationException("RC1_ACCOUNT_SWITCH_LEGACY_SHELL");
   bool stopped=false;
   try{
+   RequireUnchangedPowerAction(powerEpoch);
    StopManagedRemote();
    stopped=true;
    // The shared local device authorization must not be revoked if ANY other
@@ -2427,6 +2479,7 @@ void RefreshTrayMenu(){
     if(WindowsEnding)throw new InvalidOperationException("RC1_WINDOWS_ENDING");
     if(AnotherLegacyShell())throw new InvalidOperationException("RC1_ACCOUNT_SWITCH_EXTERNAL_REMOTE");
     RequireRemoteAbsence(ScanExternalRemote());
+    RequireUnchangedPowerAction(powerEpoch);
     worker.Start(npx,"--yes @wonderwhy-er/desktop-commander@latest remote --logout",sourceRoot,file);
     accountLogoutProcess=worker;
    }catch{worker.Dispose();throw;}
@@ -2912,11 +2965,18 @@ void RefreshTrayMenu(){
    managedRecoveryExitEligible=false;
    if(CrashRecovery.Schedule(now)||CrashRecovery.Exhausted)PublishRecoveryStatus();
   }
-  if(!CrashRecovery.Take(now))return;
+  if(PowerAutomaticLaunchDeferred(now)||!CrashRecovery.Take(now))return;
   Append("remote","automatic recovery attempt "+CrashRecovery.Attempts.ToString(System.Globalization.CultureInfo.InvariantCulture)+" of 5 starting");
   managedRecoveryLaunch=true;
   try{launch();}
   catch(Exception error){
+   int completedExit;
+   if(IsPowerActionRefusal(error)&&managedProcess!=null&&!managedProcess.StopRequested&&
+      managedLogSessions==null&&managedLogPump==null&&managedProcess.TryGetCompletedExitCode(out completedExit)&&
+      CrashRecovery.DeferUnstarted(now)){
+    Append("remote","automatic recovery deferred by power transition before spawn");
+    PublishRecoveryStatus();return;
+   }
    managedRecoveryBlocked=true;CrashRecovery.Block();
    Append("remote","automatic recovery launch refused: "+error.GetType().Name);
    if(managedProcess==null||!managedProcess.Running)PublishRecoveryStatus();
@@ -3199,7 +3259,7 @@ void RefreshTrayMenu(){
    !ManagedReadyEvidenceExpired(now,managedSessionRenewedUtc);
  }
  Dictionary<string,object> Snapshot(){
-  ApplyPendingPowerBoundary();
+  bool suspendedNow=PowerSuspended();
   var observed=remoteSupervisor.Snapshot();
   // Short-lived authentication observation independent of channel state.
   // Do not use this display-only evidence for capability/quota decisions.
@@ -3228,10 +3288,10 @@ void RefreshTrayMenu(){
    {"capabilities",new Dictionary<string,object>{
      {"deviceManagementLink",observedMode||managedMode},{"deviceVerificationLink",false},
      {"sanitizedJournal",true},{"about",true},
-     {"startRemote",managedMode && accountLogoutProcess==null && !RecoveryPending && (managedProcess==null||!managedProcess.Running)},
+     {"startRemote",!suspendedNow && managedMode && accountLogoutProcess==null && !RecoveryPending && (managedProcess==null||!managedProcess.Running)},
      {"stopRemote",managedMode && accountLogoutProcess==null && (RecoveryPending||(managedProcess!=null&&managedProcess.Running))},
-     {"reconnectRemote",managedMode && accountLogoutProcess==null && managedProcess!=null&&managedProcess.Running},
-     {"switchAccount",managedMode && !observedMode && trialRoot==null &&
+     {"reconnectRemote",!suspendedNow && managedMode && accountLogoutProcess==null && managedProcess!=null&&managedProcess.Running},
+     {"switchAccount",!suspendedNow && managedMode && !observedMode && trialRoot==null &&
        accountLogoutProcess==null && !accountSwitchFaultLatched &&
        managedProcess!=null && managedProcess.Running && managedState=="Ready"},
      {"update",false},{"fullExit",managedMode && accountLogoutProcess==null},
@@ -3324,11 +3384,8 @@ void RefreshTrayMenu(){
      if(action=="SWITCH_ACCOUNT")BeginManagedAccountSwitch();
      else if(action=="START")StartManagedRemote();
      else if(action=="STOP")StopManagedRemote();
-     else if(action=="RECONNECT"){
-      ResolvePinnedNpx(); // Never stop a running Remote merely because its next launch dependency is missing.
-      StopManagedRemote();
-      StartManagedRemote();
-     }else if(action=="FULL_EXIT"){
+     else if(action=="RECONNECT")ReconnectManagedRemote();
+     else if(action=="FULL_EXIT"){
       if(managedProcess!=null&&managedProcess.Running)StopManagedRemote();
       exitRequested=true;closeGeneration++;
      }
