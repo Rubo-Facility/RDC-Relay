@@ -993,10 +993,16 @@ public static class RdcOwnerTrayAutoUpdatePreference {
 // Hidden top-level (not message-only) Host window: Windows broadcasts
 // WM_QUERYENDSESSION / WM_ENDSESSION even when the replaceable GUI is closed.
 public sealed class RdcOwnerEndSessionWindow : NativeWindow, IDisposable {
- const int QueryEndSession=0x0011,EndSession=0x0016;
+ const int QueryEndSession=0x0011,EndSession=0x0016,PowerBroadcast=0x0218;
+ const int Suspend=0x0004,ResumeAutomatic=0x0012,ResumeSuspend=0x0007;
  readonly Action confirmed;
- bool notified,disposed;
- public RdcOwnerEndSessionWindow(Action onConfirmed){
+ readonly Action<bool> powerBoundary;
+ bool notified,disposed,suspended,automaticResumeSeen;
+ public RdcOwnerEndSessionWindow(Action onConfirmed):this(onConfirmed,null){}
+ // Callback is a lightweight boundary notification, not a shutdown or
+ // process-control route. true=suspend, false=resume.
+ public RdcOwnerEndSessionWindow(Action onConfirmed,Action<bool> onPowerBoundary){
+  powerBoundary=onPowerBoundary;
   if(onConfirmed==null)throw new ArgumentNullException("onConfirmed");
   confirmed=onConfirmed;
   var parameters=new CreateParams();
@@ -1005,6 +1011,24 @@ public sealed class RdcOwnerEndSessionWindow : NativeWindow, IDisposable {
   CreateHandle(parameters);
  }
  protected override void WndProc(ref Message message){
+  if(message.Msg==PowerBroadcast){
+   if(!disposed&&!notified&&powerBoundary!=null){
+    int kind=message.WParam.ToInt32();
+    bool emit=false,entering=false;
+    if(kind==Suspend&&!suspended){
+     suspended=true;automaticResumeSeen=false;emit=true;entering=true;
+    }else if(kind==ResumeAutomatic){
+     // Automatic resume is the primary event, including resume-only delivery.
+     suspended=false;automaticResumeSeen=true;emit=true;
+    }else if(kind==ResumeSuspend&&!automaticResumeSeen){
+     // Fallback when no automatic event was delivered. A subsequent user
+     // interaction message must not revoke fresh post-resume evidence again.
+     suspended=false;automaticResumeSeen=true;emit=true;
+    }
+    if(emit)try{powerBoundary(entering);}catch{} // never block OS delivery
+   }
+   message.Result=new IntPtr(1);return;
+  }
   if(message.Msg==QueryEndSession){
    // Never block or mutate state on the provisional query.
    message.Result=new IntPtr(1);return;
