@@ -32,9 +32,9 @@ try{
  $gui=[IO.File]::ReadAllText((Join-Path $r 'Source\rc1-owner-gui.ps1'))
  Check ($hostSource.Contains('if(!RdcOwnerAutoConnectPreference.Enabled(RdcOwnerAutoConnectPreference.CurrentPath)){autoStartPending=false;return false;}') -and
   $hostSource.Contains('!guiAuthenticated||guiState!="CONNECTED"')) 'automatic launch still requires preference and authenticated GUI'
- Check ($hostSource.Contains('try{StartManagedRemoteCore();autoStartPending=false;return true;}') -and
+ Check ($hostSource.Contains('try{StartManagedRemoteCoreAtEpoch(powerEpoch);autoStartPending=false;return true;}') -and
   $hostSource.Contains('void StartManagedRemote(){StartManagedRemoteCore();}') -and
-  $hostSource.Contains('StartManagedCaptureWithDiagnostics(npx,logRoot,observations.ToArray(),RequireManagedLaunchExternalAbsence);') -and
+  $hostSource.Contains('StartManagedCaptureAtEpoch(npx,logRoot,observations.ToArray(),RequireManagedLaunchExternalAbsence,powerEpoch);') -and
   $hostSource.Contains('RequireManagedLaunchExternalAbsence();') -and
   [regex]::Matches($hostSource,[regex]::Escape('if(requireAbsence!=null)requireAbsence();')).Count -eq 2) 'manual launch, initial automatic launch and crash restart share fail-closed gate before prerequisites, log recovery and spawn'
  Check ($hostSource.Contains('if(!enabled)autoStartPending=false;') -and $gui.Contains('[RdcOwnerAutoConnectPreference]::Set([RdcOwnerAutoConnectPreference]::CurrentPath')) 'tray and GUI share preference without stopping Remote'

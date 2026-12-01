@@ -33,9 +33,9 @@ try{
   $hostSource.Contains('if(action=="SWITCH_ACCOUNT")BeginManagedAccountSwitch();')) 'Host owns logout route after verified Remote stop'
  Check ($hostSource.Contains('accountLogoutProcess.TryGetCompletedExitCode(out code)') -and
   $hostSource.Contains('if(code!=0)throw') -and
-  $hostSource.Contains('StartManagedRemote();') -and
+  $hostSource.Contains('StartManagedRemoteCoreAtEpoch(accountLogoutPowerEpoch);') -and
   $hostSource.Contains('accountLogoutDeadlineUtc=DateTime.UtcNow.AddSeconds(60)')) 'success, failure and timeout have distinct outcomes'
- Check ($hostSource.Contains('"switchAccount",managedMode && !observedMode && trialRoot==null') -and
+ Check ($hostSource.Contains('"switchAccount",!suspendedNow && managedMode && !observedMode && trialRoot==null') -and
   $hostSource.Contains('if(accountLogoutProcess!=null)return Error(requestId,"ACCOUNT_CHANGE_IN_PROGRESS")')) 'adopted/fake/busy account actions denied by Host'
  Check ($guiSource.Contains('$script:ownerQueuedAction=''SWITCH_ACCOUNT''') -and
   $guiSource.Contains('[Windows.Forms.MessageBoxButtons]::YesNo') -and

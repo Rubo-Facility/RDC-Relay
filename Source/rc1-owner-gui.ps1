@@ -229,6 +229,26 @@ function Get-Rc1QuotaStatus([string]$path,[string]$expectedEmail,[DateTime]$nowU
   return ('Остаток вызовов: '+$n+'%')
  }catch{return $missing}
 }
+function Sync-Rc1OwnerQuotaSnapshot([object]$snapshot,[bool]$managed){
+ # Quota eligibility comes from Host-owned identity, not the visual
+ # connection caption. Clear on loss/change, without waiting 15 seconds.
+ $quotaAccount=''
+ if($managed -and $snapshot.quotaAccountEligible -eq $true -and
+    [string]$snapshot.remoteIdentity.user -cmatch '\A[A-Za-z0-9._%+\-]{1,64}@[A-Za-z0-9.\-]{1,120}\.[A-Za-z]{2,20}\z'){
+  $quotaAccount=[string]$snapshot.remoteIdentity.user
+ }
+ # Re-evaluate the account-bound cache on each Host power boundary,
+ # even if a fresh owned generation with the same account arrived between polls.
+ $powerRevision=[long]$snapshot.powerBoundaryRevision
+ if($powerRevision -ne $script:ownerQuotaPowerRevision){
+  $script:ownerQuotaPowerRevision=$powerRevision
+  $script:ownerQuotaNextCheckUtc=[DateTime]::MinValue
+ }
+ if(-not [string]::Equals($quotaAccount,$script:ownerQuotaAccount,[StringComparison]::OrdinalIgnoreCase)){
+  $script:ownerQuotaAccount=$quotaAccount
+  $script:ownerQuotaNextCheckUtc=[DateTime]::MinValue
+ }
+}
 # RC1 Owner-only presentation: translate the six Host state codes into a
 # short Russian title, with an independent, allowlisted explanation underneath.
 # Never render raw Host status/diagnostics or alter the actual Remote state.
@@ -326,6 +346,9 @@ function Get-Rc1OwnerConnectionText([string]$state,[string]$detail,[bool]$observ
      }
      'Account switch refused; owned Remote remains stopped' {
       (Get-RdcOwnerUiText 'owner.connection.detail.fault.switchRefused' 'Смена аккаунта отклонена; Remote остановлен');break
+     }
+     'Authorization revoked; start Remote manually after power transition' {
+      (Get-RdcOwnerUiText 'owner.connection.detail.fault.powerPairing' 'Авторизация отозвана; запустите Remote вручную');break
      }
      'Authorization revoked; Remote restart failed' {
       (Get-RdcOwnerUiText 'owner.connection.detail.fault.authRevoked' 'Авторизация отозвана; запуск не удался');break
@@ -569,6 +592,7 @@ function Start-RdcOwnerGui {
  $script:ownerRemotePid=0
  $script:ownerLastUptimeText=''
  $script:ownerQuotaAccount=''
+ $script:ownerQuotaPowerRevision=0L
  $script:ownerQuotaPath=Join-Path (Join-Path $env:LOCALAPPDATA 'RDCRelayOwnerPilot') 'remote-usage-cache.json'
  $script:ownerQuotaEnabledPath=Join-Path (Join-Path $env:LOCALAPPDATA 'RDCRelayOwnerPilot') 'quota-display.opt-in'
  $quotaAuthItem.Checked=[bool](Test-Rc1QuotaDisplayEnabled $script:ownerQuotaEnabledPath)
@@ -646,17 +670,7 @@ function Start-RdcOwnerGui {
         [bool]$remoteSnapshot.isActualRemote -ne $script:ownerRealMode){
       throw 'RC1_REMOTE_MODE_MISMATCH'
      }
-     # Quota eligibility comes from Host-owned identity, not the visual
-     # connection caption. Clear on loss/change, without waiting 15 seconds.
-     $quotaAccount=''
-     if($script:ownerManagedMode -and $snapshot.quotaAccountEligible -eq $true -and
-        [string]$snapshot.remoteIdentity.user -cmatch '\A[A-Za-z0-9._%+\-]{1,64}@[A-Za-z0-9.\-]{1,120}\.[A-Za-z]{2,20}\z'){
-      $quotaAccount=[string]$snapshot.remoteIdentity.user
-     }
-     if(-not [string]::Equals($quotaAccount,$script:ownerQuotaAccount,[StringComparison]::OrdinalIgnoreCase)){
-      $script:ownerQuotaAccount=$quotaAccount
-      $script:ownerQuotaNextCheckUtc=[DateTime]::MinValue
-     }
+     Sync-Rc1OwnerQuotaSnapshot $snapshot $script:ownerManagedMode
      # Unlike old monolithic GUI, live Remote output is owned by Host.
      # Authenticated snapshots carry only fixed tool activity categories.
      # Apply on every snapshot, even when Host/Remote revisions are unchanged:

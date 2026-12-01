@@ -194,6 +194,7 @@
     "owner.connection.detail.fault.switchUnknown": "Наличие другого Remote не проверено; свой Remote остановлен",
     "owner.connection.detail.fault.switchRefused": "Смена аккаунта отклонена; Remote остановлен",
     "owner.connection.detail.fault.authRevoked": "Авторизация отозвана; запуск не удался",
+    "owner.connection.detail.fault.powerPairing": "Авторизация отозвана; запустите Remote вручную",
     "owner.connection.detail.fault.logoutUnconfirmed": "Выход не подтверждён; Remote остановлен",
     "owner.connection.detail.fault.generic": "Подробности в журнале",
     "owner.connection.detail.disconnected.observed": "Предыдущая сессия завершена",

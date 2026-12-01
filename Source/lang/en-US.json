@@ -194,6 +194,7 @@
     "owner.connection.detail.fault.switchUnknown": "Other Remote status unverified; own Remote stopped",
     "owner.connection.detail.fault.switchRefused": "Account switch refused; Remote stopped",
     "owner.connection.detail.fault.authRevoked": "Authorization revoked; startup failed",
+    "owner.connection.detail.fault.powerPairing": "Authorization revoked; start Remote manually",
     "owner.connection.detail.fault.logoutUnconfirmed": "Sign-out unconfirmed; Remote stopped",
     "owner.connection.detail.fault.generic": "See journal for details",
     "owner.connection.detail.disconnected.observed": "Previous session ended",

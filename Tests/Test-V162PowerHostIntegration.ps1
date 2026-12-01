@@ -5,6 +5,7 @@ $src=Join-Path (Split-Path -Parent $PSScriptRoot) 'Source'
 $files=@('RdcOwnerWire.cs','RdcOwnerProcess.cs','RdcOwnerTicketStore.cs','RdcOwnerRemoteState.cs','RdcOwnerManagedProcess.cs','RdcOwnerLogParts.cs','RdcOwnerStartup.cs','RdcUiLanguage.cs','RdcOwnerRuntime.cs')|ForEach-Object{Join-Path $src $_}
 Add-Type -Path $files -ReferencedAssemblies @('System.Core.dll','System.Web.Extensions.dll','System.Security.dll','System.Windows.Forms.dll','System.Drawing.dll','System.Management.dll','System.dll')
 . (Join-Path $src 'rc1-remote-observer.ps1')
+. (Join-Path $src 'rc1-owner-gui.ps1')
 $flags=[Reflection.BindingFlags]'Instance,NonPublic'
 $n=0
 function Check([bool]$ok,[string]$name){if(!$ok){throw ('FAIL '+$name)};$script:n++;'PASS '+$name}
@@ -45,6 +46,9 @@ function Boundary($r,[bool]$entering){[void](Invoke-Private $r 'QueuePowerBounda
 function Feed($r,[string]$raw){$b=[Text.Encoding]::UTF8.GetBytes($raw);[void](Invoke-Private $r 'AcceptManagedBytes' @($b,$b.Length))}
 $m=New-Fixture $false;$r=$m.R;$s=$m.S
 $s.AddSyntheticLogLine('Remote tool started')
+Put $r 'lastTrayQuotaAccount' 'fixture@example.invalid'
+Put $r 'lastTrayRemainingPercent' ([int]94)
+Put $r 'nextTrayQuotaCheckUtc' ([DateTime]::UtcNow.AddSeconds(15))
 $recovery=New-Object RdcOwnerCrashRecovery;[void]$recovery.Schedule(0);[void]$recovery.Take(5);[void]$recovery.ObserveReady(6,$true)
 Put $r 'managedRecovery' $recovery
 Feed $r 'Desktop Commander Remote is con'
@@ -57,6 +61,15 @@ Check ($epoch -eq 4) 'explicit action allowed during wake grace'
 Boundary $r $true;Boundary $r $false
 $denied='';try{[void](Invoke-Private $r 'RequireUnchangedPowerAction' @($epoch))}catch{$denied=$_.Exception.GetBaseException().Message}
 Check ($denied -ceq 'RC1_POWER_TRANSITION') 'coalesced boundary rejects in-flight action epoch'
+# IPC may apply first; tray still has to clear its own cached presentation.
+Check ((Invoke-Private $r 'ResetTrayPowerPresentation' @()) -and (Get $r 'lastTrayQuotaAccount') -ceq '' -and $null -eq (Get $r 'lastTrayRemainingPercent') -and (Get $r 'nextTrayQuotaCheckUtc') -eq [DateTime]::MinValue) 'serialized boundary invalidates independent tray cache'
+Check (!(Invoke-Private $r 'ResetTrayPowerPresentation' @())) 'same applied boundary does not repaint tray twice'
+Put $r 'exitRequested' $true # hard fixture guard: no actual startup route
+$denied='';try{[void](Invoke-Private $r 'StartManagedRemoteCoreAtEpoch' @($epoch))}catch{$denied=$_.Exception.GetBaseException().Message}
+Check ($denied -ceq 'RC1_POWER_TRANSITION') 'launch entry retains caller epoch instead of acquiring a newer one'
+$denied='';try{[void](Invoke-Private $r 'StartManagedCaptureAtEpoch' @('invalid','invalid',$null,$null,$epoch))}catch{$denied=$_.Exception.GetBaseException().Message}
+Check ($denied -ceq 'RC1_POWER_TRANSITION') 'capture entry rejects old caller epoch before path or Job access'
+Put $r 'exitRequested' $false
 Check ($s.Snapshot().state -ceq 'Reconnecting' -and $s.Snapshot().status -ceq [RdcOwnerRemoteState]::PowerUnconfirmedDetail) 'runtime revokes supervisor and managed readiness'
 Check ((Get $r 'managedState') -ceq 'Reconnecting' -and (Get $r 'managedReadyEvidenceUtc') -eq [DateTime]::MinValue -and (Get $r 'managedSessionRenewedUtc') -eq [DateTime]::MinValue) 'private readiness and renewal revoked'
 Check ((Get $r 'managedQuotaIdleAccount') -ceq '' -and (Get $r 'managedDeliveryRecoveryAccount') -ceq '' -and $r.QuotaManagedAccount -ceq '') 'quota eligibility and targeted recovery cleared'
@@ -92,8 +105,33 @@ Check (!$s.Snapshot().canStop -and !$s.Snapshot().canReconnect) 'adopted process
 $r.ObservedMarker('Remote connected')
 $r.UpdateObservedRemote($true,'Ready','stale ready')
 Check ($s.Snapshot().state -ceq 'Fault') 'observed late positive cannot erase fault'
+Check (!$r.CanPromoteObservedRemote() -and !$r.PromoteObservedRemoteToManaged()) 'observer absence admission deferred during wake grace before WMI'
+$r.RetargetObservedRemote(54322)
+$r.UpdateObservedRemote($true,'Ready','unverified replacement history')
+Check ($s.Snapshot().processPid -eq 54322 -and $s.Snapshot().state -ne 'Ready' -and !$s.Snapshot().canReconnect) 'observed retarget does not clear provenance quarantine or acquire control'
+$snap=Invoke-Private $r 'Snapshot' @()
+Check ($snap.powerBoundaryRevision -eq $r.ObservedPowerBoundary -and !$snap.quotaAccountEligible -and !$snap.remoteConnected) 'IPC snapshot carries applied boundary and revoked quota/connectivity'
 Boundary $r $true
 Check (!$r.CanPromoteObservedRemote()) 'no promotion during suspension'
+# Exercise the exact GUI snapshot consumer without creating a live form.
+$script:ownerQuotaAccount='fixture@example.invalid'
+$script:ownerQuotaPowerRevision=0L
+$script:ownerQuotaNextCheckUtc=[DateTime]::UtcNow.AddSeconds(15)
+$qs=@{quotaAccountEligible=$true;remoteIdentity=@{user='fixture@example.invalid'};powerBoundaryRevision=0L}
+$oldQuotaCheck=$script:ownerQuotaNextCheckUtc
+Sync-Rc1OwnerQuotaSnapshot $qs $true
+Check ($script:ownerQuotaNextCheckUtc -eq $oldQuotaCheck) 'unchanged GUI snapshot retains normal quota polling cadence'
+$qs.powerBoundaryRevision=4L;$qs.quotaAccountEligible=$false
+Sync-Rc1OwnerQuotaSnapshot $qs $true
+Check ($script:ownerQuotaAccount -ceq '' -and $script:ownerQuotaNextCheckUtc -eq [DateTime]::MinValue) 'GUI power snapshot revokes displayed quota on next same tick'
+$qs.quotaAccountEligible=$true
+Sync-Rc1OwnerQuotaSnapshot $qs $true
+$script:ownerQuotaNextCheckUtc=[DateTime]::UtcNow.AddSeconds(15)
+$qs.powerBoundaryRevision=8L
+Sync-Rc1OwnerQuotaSnapshot $qs $true
+Check ($script:ownerQuotaAccount -ceq 'fixture@example.invalid' -and $script:ownerQuotaNextCheckUtc -eq [DateTime]::MinValue) 'same-account new generation crossing power boundary forces cache revalidation'
+Sync-Rc1OwnerQuotaSnapshot $qs $false
+Check ($script:ownerQuotaAccount -ceq '') 'GUI adopted mode cannot display owned quota'
 # Bind the actual queued callback to a disposable native window only.
 # No production Host constructor or system-wide broadcast is involved.
 Add-Type -TypeDefinition @"
@@ -121,5 +159,12 @@ try{
  Check ($r.ObservedPowerBoundary -eq 4) 'paired native resume consumed once'
  Feed $r ("Device ready:"+[char]10)
  Check ($s.Snapshot().state -ceq 'Reconnecting') 'native window to real parser rejects old proof'
+ [void][PowerHostWindowFixture]::Send($win.Handle,18)
+ [void][PowerHostWindowFixture]::Send($win.Handle,7)
+ Check ($r.ObservedPowerBoundary -eq 6 -and $s.Snapshot().state -ceq 'Reconnecting') 'ambiguous resume-only event conservatively revalidates without paired repeat'
+ [void][PowerHostWindowFixture]::Send($win.Handle,4)
+ [void][PowerHostWindowFixture]::Send($win.Handle,7)
+ [void][PowerHostWindowFixture]::Send($win.Handle,7)
+ Check ($r.ObservedPowerBoundary -eq 10 -and !(Invoke-Private $r 'PowerSuspended' @())) 'new suspend with fallback resume and duplicate user event is a single cycle'
 }finally{$win.Dispose()}
 "RDC_POWER_HOST_INTEGRATION_PASS=$n"

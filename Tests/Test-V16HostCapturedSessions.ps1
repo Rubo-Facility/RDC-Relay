@@ -295,6 +295,34 @@ try{
  [void]$advance.Invoke($runtime,[object[]]@([long]($deadline+1000),$launch))
  Check ($script:recoveryLaunches -eq 0 -and $state.Snapshot().state -ceq 'Fault' -and $state.Snapshot().status -ceq 'Remote session expired') 'terminal auth without LF survives power and forbids retry'
  [void](Call-Host StopManagedRemote @())
+ # A completed inert logout worker must not convert a stale confirmation
+ # into browser pairing after wake. A separate hard exit guard forbids real startup.
+ [IO.File]::WriteAllText($fake,"@echo off"+[Environment]::NewLine+'exit /b 0'+[Environment]::NewLine)
+ $logoutJob=New-Object RdcOwnerManagedProcess
+ try{
+  $logoutJob.Start($fake,'--yes @wonderwhy-er/desktop-commander@latest remote --logout',$root,(Join-Path $root 'logout-fixture.log'))
+  $watch=[Diagnostics.Stopwatch]::StartNew();$exitCode=0
+  while(!$logoutJob.TryGetCompletedExitCode([ref]$exitCode) -and $watch.ElapsedMilliseconds -lt 4000){Start-Sleep -Milliseconds 20}
+  Check ($logoutJob.TryGetCompletedExitCode([ref]$exitCode) -and $exitCode -eq 0) 'inert logout worker completed successfully'
+  Set-Field 'accountLogoutProcess' $logoutJob
+  Set-Field 'accountLogoutPowerEpoch' ([long]$runtime.ObservedPowerBoundary)
+  Set-Field 'accountLogoutDeadlineUtc' ([DateTime]::UtcNow.AddSeconds(60))
+  Set-Field 'exitRequested' $true
+  Set-Field 'autoStartPending' $true
+  [void]$power.Invoke($runtime,[object[]]@($true));[void]$power.Invoke($runtime,[object[]]@($false))
+  [void]$runtime.ObservedPowerBoundary
+  [void](Call-Host AdvanceManagedAccountSwitch @())
+  Check ([object]::ReferenceEquals($logoutJob,(Get-Field 'accountLogoutProcess'))) 'completed logout continuation waits during wake grace'
+  Set-Field 'powerResumeNotBefore' ([long]0)
+  [void](Call-Host AdvanceManagedAccountSwitch @())
+  Check ($null -eq (Get-Field 'accountLogoutProcess') -and (Get-Field 'accountSwitchFaultLatched') -and !(Get-Field 'autoStartPending') -and $state.Snapshot().status -ceq 'Authorization revoked; start Remote manually after power transition') 'completed logout after power boundary latches manual start without repeating logout or pairing'
+ }finally{
+  Set-Field 'exitRequested' $false
+  Set-Field 'accountLogoutProcess' $null
+  Set-Field 'accountSwitchFaultLatched' $false
+  if($logoutJob.HasStarted -and $logoutJob.Running){if(!$logoutJob.StopOwnedOnly(10000)){throw 'LOGOUT_FIXTURE_SURVIVOR'}}
+  $logoutJob.Dispose()
+ }
  # Deliver real native messages only to our isolated hidden test HWND.
  # No OS shutdown, broadcast, logoff, reboot or real Host process is used.
  [IO.File]::WriteAllText($fake,"@echo off"+[Environment]::NewLine+'echo Desktop Commander Remote is connected'+[Environment]::NewLine+'echo windows-end-session'+[Environment]::NewLine+'ping.exe -n 30 127.0.0.1 > NUL'+[Environment]::NewLine)
@@ -380,7 +408,7 @@ try{
  if($job){$job.Dispose()}
  if([IO.Path]::GetFileName($root) -cnotmatch '^RDC-HOST-LOG-[a-f0-9]{32}$' -or [IO.Path]::GetDirectoryName($root) -cne [IO.Path]::GetFullPath([IO.Path]::GetTempPath()).TrimEnd([char]92)){throw 'HOST_LOG_FIXTURE_SCOPE'}
  foreach($e in Get-ChildItem -LiteralPath $root -Force){
-  if(($e.Attributes -band [IO.FileAttributes]::ReparsePoint) -or @('Logs','npx.cmd','emit-tail.ps1','tail.bin') -cnotcontains $e.Name -or ($e.Name -cne 'Logs' -and $e.PSIsContainer)){throw 'HOST_LOG_FIXTURE_UNKNOWN'}
+  if(($e.Attributes -band [IO.FileAttributes]::ReparsePoint) -or @('Logs','npx.cmd','emit-tail.ps1','tail.bin','logout-fixture.log') -cnotcontains $e.Name -or ($e.Name -cne 'Logs' -and $e.PSIsContainer)){throw 'HOST_LOG_FIXTURE_UNKNOWN'}
  }
  if([IO.Directory]::Exists($logs)){
   foreach($e in Get-ChildItem -LiteralPath $logs -Force){
