@@ -132,8 +132,10 @@ Sync-Rc1OwnerQuotaSnapshot $qs $true
 Check ($script:ownerQuotaAccount -ceq 'fixture@example.invalid' -and $script:ownerQuotaNextCheckUtc -eq [DateTime]::MinValue) 'same-account new generation crossing power boundary forces cache revalidation'
 Sync-Rc1OwnerQuotaSnapshot $qs $false
 Check ($script:ownerQuotaAccount -ceq '') 'GUI adopted mode cannot display owned quota'
-# Bind the actual queued callback to a disposable native window only.
-# No production Host constructor or system-wide broadcast is involved.
+# Exercise the exact native-window factory used by the production constructor.
+# No full Host constructor or system-wide broadcast is involved.
+$runtimeSource=[IO.File]::ReadAllText((Join-Path $src 'RdcOwnerRuntime.cs'))
+Check ($runtimeSource.Contains('endSessionWindow=CreateEndSessionWindow();') -and !$runtimeSource.Contains('endSessionWindow=new RdcOwnerEndSessionWindow(ConfirmWindowsEndSession);')) 'production constructor uses activated power window factory'
 Add-Type -TypeDefinition @"
 using System;
 using System.Runtime.InteropServices;
@@ -147,9 +149,7 @@ public static class PowerHostWindowFixture {
 }
 "@
 $m=New-Fixture $false;$r=$m.R;$s=$m.S
-$callback=[Delegate]::CreateDelegate([Action[bool]],$r,$r.GetType().GetMethod('QueuePowerBoundary',$flags))
-$end=[Delegate]::CreateDelegate([Action],[PowerHostWindowFixture].GetMethod('End'))
-$win=New-Object RdcOwnerEndSessionWindow -ArgumentList @($end,$callback)
+$win=Invoke-Private $r 'CreateEndSessionWindow' @()
 try{
  Check ([PowerHostWindowFixture]::Send($win.Handle,4) -eq 1) 'native suspend acknowledged'
  Check ($s.Snapshot().state -ceq 'Ready') 'OS callback queues only, no synchronous state mutation'

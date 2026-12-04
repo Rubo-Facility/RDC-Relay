@@ -1242,6 +1242,9 @@ public sealed class RdcOwnerRuntime : IDisposable {
  // never delayed; a living owned Job is never restarted by this policy.
  const int PowerResumeGraceSeconds=15;
  long powerResumeNotBefore;
+ RdcOwnerEndSessionWindow CreateEndSessionWindow(){
+  return new RdcOwnerEndSessionWindow(ConfirmWindowsEndSession,QueuePowerBoundary);
+ }
  void QueuePowerBoundary(bool entering){
   long before,after;
   do{
@@ -1620,9 +1623,9 @@ public sealed class RdcOwnerRuntime : IDisposable {
      }
     }
    };
-   // NEXT-R02: leave QueuePowerBoundary disconnected until the Architect
-   // accepts the same-generation recovery policy and boundary ordering.
-   endSessionWindow=new RdcOwnerEndSessionWindow(ConfirmWindowsEndSession);
+   // NEXT-R02: the approved conservative policy uses the Host's existing
+   // hidden top-level window. The native callback only queues the boundary.
+   endSessionWindow=CreateEndSessionWindow();
    if(trialRoot!=null)trialClock.Start();
    pulse.Start();
    remoteSupervisor.AddSyntheticLogLine("RDC Relay 1.6 RC1: Remote disabled until owner OS trial approval.");
