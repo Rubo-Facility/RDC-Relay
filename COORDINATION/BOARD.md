@@ -1,5 +1,9 @@
 # RDC Relay — coordination board
 
+## 2026-12-04 — NEXT-R02 — Programmer 11 — actual S3 and S4 candidate PASS
+
+Same activated candidate 8a45c68c699b6138a694e3094fd801800bc81df8 (Full 1845/1845). Actual S3 TCG: QMP SUSPEND→WAKEUP→running, guest serial evidence PRE_READY PID=3016 REV=0, NATIVE_RESUME REV=4 STATE=Reconnecting, POST_WAKE_PASS same PID 3016, GUEST_HOST_POWER_QA_PASS. Later guest-reset 75.38 s after WAKEUP and after final PASS, cause unresolved; disk check exit 0. Actual S4 WHPX PASS as below, same PID 7192, revision 0→6. One full actual candidate cycle per mode with inert Job, no true provider/GUI IPC/physical acceptance. Details and limits: [NEXT-R02-PREPARATION.md](../docs/dev/planning/NEXT-R02-PREPARATION.md) at 313a1179566c9bef1eaec736d0cfd15a98014fb4. All test VMs stopped, no installed product or release change. Next independent R02 review and residual-risk disposition.
+
 ## 2026-12-04 — NEXT-R02 — Programmer 11 — actual S4 candidate PASS
 
 Owner requested repeated actual S3/S4 trials. Same activated candidate 8a45c68c699b6138a694e3094fd801800bc81df8 (Full 1845/1845). WHPX S4 actual guest/inert private Job PASS: QMP SUSPEND_DISK + guest shutdown, restart same overlay restored original Host and Job PID 7192, native wake revision 0→6, Reconnecting persisted through 18 s, quota cleared and no stop/restart. Final GUEST_HOST_POWER_QA_PASS. Clean guest shutdown and disk check. Precompiled exact candidate DLL and guarded guest-only native power request eliminate slow compilation and manual power menu. Detailed hashes, scope and limitations in [NEXT-R02-PREPARATION.md](../docs/dev/planning/NEXT-R02-PREPARATION.md) at 8e949f9ffe02d22e6ea658556121f3927571abaf. Actual upstream Remote/GUI IPC/provider and physical behavior not claimed. S3 TCG pending; no source or release changes.
