@@ -1266,7 +1266,7 @@ public static class RdcOwnerNoticePreference {
    FileAttributes attrs;
    if(!TryAttributes(full,out attrs))return true;
    if((attrs&(FileAttributes.Directory|FileAttributes.ReparsePoint))!=0)return false;
-   return MatchesToken(full,Encoding.ASCII.GetBytes("enabled-v1"));
+   return MatchesToken(full,System.Text.Encoding.ASCII.GetBytes("enabled-v1"));
   }catch{return false;}
  }
  public static void Set(string path,bool enabled){
@@ -1277,7 +1277,7 @@ public static class RdcOwnerNoticePreference {
   string temp=Path.Combine(dir,"notifications-"+Guid.NewGuid().ToString("N")+".tmp");
   bool created=false;
   try{
-   byte[] token=Encoding.ASCII.GetBytes(enabled?"enabled-v1":"disabled-v1");
+   byte[] token=System.Text.Encoding.ASCII.GetBytes(enabled?"enabled-v1":"disabled-v1");
    using(var stream=new FileStream(temp,FileMode.CreateNew,FileAccess.Write,FileShare.None)){
     created=true;stream.Write(token,0,token.Length);stream.Flush(true);
    }
