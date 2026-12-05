@@ -37,7 +37,11 @@ $fastPlan=@(
     @{Name='Test-V16OwnerRemoteState.ps1';Marker='RC1_OWNER_REMOTE_STATE';Group='Fast';Timeout=90},
     @{Name='Test-V160LatestContract.ps1';Marker='RDC_LATEST_CONTRACT';Group='Fast';Timeout=90},
     @{Name='Test-V16OwnerLiveActivity.ps1';Marker='RC1_LIVE_ACTIVITY';Group='Fast';Timeout=90},
-    @{Name='Test-V16OwnerToolJournal.ps1';Marker='RC1_OWNER_TOOL_JOURNAL';Group='Fast';Timeout=90}
+    @{Name='Test-V16OwnerToolJournal.ps1';Marker='RC1_OWNER_TOOL_JOURNAL';Group='Fast';Timeout=90},
+    @{Name='Test-V162PowerWindow.ps1';Marker='RDC_POWER_WINDOW';Group='Fast';Timeout=30},
+    @{Name='Test-V162PowerEvidence.ps1';Marker='RDC_POWER_EVIDENCE';Group='Fast';Timeout=30},
+    @{Name='Test-V162PowerProvenance.ps1';Marker='RDC_POWER_PROVENANCE';Group='Fast';Timeout=30},
+    @{Name='Test-V162PowerHostIntegration.ps1';Marker='RDC_POWER_HOST_INTEGRATION';Group='Fast';Timeout=30}
 )
 $fullPlan=@($fastPlan)+@(
     @{Name='Test-V16ReadyLossFailClosed.ps1';Marker='RC1_READY_LOSS_FAIL_CLOSED';Group='Core';Timeout=30},

@@ -70,7 +70,7 @@ try{
  Check ($nodeRaw.Contains('/passive /norestart') -and $nodeRaw.Contains('start.Verb="runas"') -and $nodeRaw.Contains('if(child.ExitCode==3010)') -and $nodeRaw.Contains('if(ClassifyNodePrerequisite(roots)!="READY")')) 'MSI quiet progress, UAC, no reboot, strict postinstall verification'
  Check ($nodeRaw.Contains('if(state!="MISSING"||OtherNodeOnPath()||OtherNodeRegistered())') -and $nodeRaw.Contains('RC1_NODE_STATE_CHANGED') -and $nodeRaw.Contains('RegistryHive.LocalMachine,RegistryHive.CurrentUser')) 'never installs over detected or registered existing runtime and rechecks immediately before MSI'
  $hostSource=[IO.File]::ReadAllText((Join-Path $r 'Source\RdcOwnerRuntime.cs'))
- Check ($hostSource.Contains('Required Node.js runtime is missing; run RDC Relay Setup') -and $hostSource.Contains('return Error(requestId,"MANAGED_NODE_MISSING")') -and $hostSource.Contains('ResolvePinnedNpx();StopManagedRemote();StartManagedRemote();')) 'missing runtime diagnosed; reconnect preflights before stopping'
+ Check ($hostSource.Contains('Required Node.js runtime is missing; run RDC Relay Setup') -and $hostSource.Contains('return Error(requestId,"MANAGED_NODE_MISSING")') -and $hostSource.Contains('void ReconnectManagedRemote(){') -and $hostSource.IndexOf('ResolvePinnedNpx(); // No stop') -ge 0 -and $hostSource.IndexOf('ResolvePinnedNpx(); // No stop') -lt $hostSource.IndexOf('StopManagedRemote();',$hostSource.IndexOf('void ReconnectManagedRemote(){'))) 'missing runtime diagnosed; reconnect preflights before stopping'
 }finally{if([IO.Directory]::Exists($root)){[IO.Directory]::Delete($root,$true)}}
 Write-Output ('RDC_NODE_PREREQUISITE_PASS='+$pass+' FAIL='+$fail)
 if($fail){exit 1}

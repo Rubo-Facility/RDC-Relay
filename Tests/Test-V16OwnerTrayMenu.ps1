@@ -8,7 +8,7 @@ $source=[IO.File]::ReadAllText($hostFile,[Text.Encoding]::UTF8)
 $first=$source.IndexOf('// Mirror of the GUI renderer, unchanged',[StringComparison]::Ordinal)
 $last=$source.IndexOf('public sealed class RdcOwnerRuntime : IDisposable {',$first,[StringComparison]::Ordinal)
 if($first -lt 0 -or $last -le $first){throw 'OWNER_TRAY_MENU_SOURCE_MARKERS_MISSING'}
-$menuSource='using System.Drawing; using System.Drawing.Drawing2D; using System.Windows.Forms;'+
+$menuSource='using System.Diagnostics; using System.Drawing; using System.Drawing.Drawing2D; using System.Windows.Forms;'+
  [Environment]::NewLine+[IO.File]::ReadAllText((Join-Path $root 'Source\RdcUiLanguage.cs'),[Text.Encoding]::UTF8)+
  [Environment]::NewLine+$source.Substring($first,$last-$first)
 Add-Type -TypeDefinition $menuSource -ReferencedAssemblies @('System.dll','System.Core.dll','System.Drawing.dll','System.Windows.Forms.dll','System.Web.Extensions.dll')
@@ -266,7 +266,7 @@ Check ($source.Contains('new RdcOwnerTrayMenu(HandleTrayMenuAction)') -and
  $source.Contains('tray.ContextMenuStrip=trayMenu.Menu') -and
  -not $source.Contains('trayStatusItem')) 'actual Host installs grouped menu and removes old status label'
 Check ($source.Contains('BeginManagedAccountSwitch()') -and
- $source.Contains('StopManagedRemote();StartManagedRemote();') -and
+ $source.Contains('else if(command=="RECONNECT")ReconnectManagedRemote();') -and $source.Contains('else if(action=="RECONNECT")ReconnectManagedRemote();') -and
  $source.Contains('if(!managedMode||observedMode') -and
  $source.Contains('ConfirmTrayAction(prompt,') -and
  ($source.Contains('dialog.AcceptButton=no;dialog.CancelButton=no;') -and $source.Contains('return dialog.ShowDialog()==DialogResult.Yes;'))) 'direct tray Remote actions reuse guarded owned Job methods with No-default confirmations'

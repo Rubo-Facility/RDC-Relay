@@ -6,6 +6,63 @@ using System.IO;
 using System.Collections.Generic;
 using System.Globalization;
 
+// Parser-facing provenance gate. Caller serializes it under the Host gate.
+// No clock, file length, empty queue or local tool completion proves that
+// upstream emitted a record after wake. Keep the current generation fenced
+// until a verified new producer AND its new capture stream are attached.
+// The gate is not process verification and cannot authorize a launch.
+public enum RdcOwnerPowerRecordDisposition { IgnoreRetired, HistoricalOnly, Apply }
+public sealed class RdcOwnerPowerEvidenceFence {
+ public sealed class StreamToken { internal StreamToken(){} }
+ public sealed class AcquisitionPermit { internal AcquisitionPermit(){} }
+ StreamToken current;
+ AcquisitionPermit pending;
+ bool boundarySeen,suspended,quarantined;
+ public bool IsSuspended {get{return suspended;}}
+ public bool IsQuarantined {get{return quarantined;}}
+ public void PowerBoundary(bool entering){
+  boundarySeen=true;suspended=entering;quarantined=true;pending=null;
+ }
+ // Read-only adoption or any stream with unproved provenance stays fenced
+ // after the first power boundary. Rotation alone cannot make it fresh.
+ public StreamToken AttachUnverifiedStream(){
+  pending=null;current=new StreamToken();quarantined=boundarySeen||suspended;
+  return current;
+ }
+ // Reserve BEFORE the existing verified launch/acquisition. A later
+ // boundary invalidates this permit even if the child has already started.
+ public AcquisitionPermit PrepareNewStream(){
+  if(suspended)return null;
+  pending=new AcquisitionPermit();return pending;
+ }
+ // Call only after the Host proves a new producer and an exclusive new
+ // stream, no retained parser/observer fragments or historical log bytes.
+ // A one-shot permit guards power-event ordering, not OS process identity.
+ public StreamToken AttachVerifiedNewStream(AcquisitionPermit permit){
+  if(suspended||permit==null||!Object.ReferenceEquals(permit,pending))return null;
+  pending=null;current=new StreamToken();quarantined=false;
+  return current;
+ }
+ public void Detach(){
+  current=null;pending=null;quarantined=boundarySeen||suspended;
+ }
+ public RdcOwnerPowerRecordDisposition Classify(StreamToken stream,string marker,string next){
+  if(stream==null||!Object.ReferenceEquals(stream,current))
+   return RdcOwnerPowerRecordDisposition.IgnoreRetired;
+  if(!quarantined&&!suspended)return RdcOwnerPowerRecordDisposition.Apply;
+  // Fail closed on positive or ambiguous observations. Negative evidence
+  // from the CURRENT producer is still safety-relevant, especially a
+  // terminal authorization failure. Do not lose it by discarding bytes.
+  if(next=="Fault"&&(marker=="Remote session expired"||
+    marker=="Remote authorization timed out"||marker=="Remote channel unavailable"||
+    marker=="Remote start failed"||marker=="Remote status update failed"))
+   return RdcOwnerPowerRecordDisposition.Apply;
+  // Caller may retain a sanitized historical record, but must not publish
+  // live journal activity, identity, quota, renewal, Ready or delivery proof.
+  return RdcOwnerPowerRecordDisposition.HistoricalOnly;
+ }
+}
+
 public sealed class RdcOwnerLogParts : IDisposable {
  public const int PartBytes=10*1024*1024;
  public const long SessionBytes=512L*1024*1024;

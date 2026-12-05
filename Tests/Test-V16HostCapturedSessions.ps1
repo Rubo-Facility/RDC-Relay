@@ -15,6 +15,12 @@ public static class RdcEndSessionProbe {
  public static extern bool IsWindowVisible(IntPtr hwnd);
  [DllImport("user32.dll")]
  public static extern IntPtr GetParent(IntPtr hwnd);
+ public static Action ReflectLaunch(object runtime,System.Reflection.MethodInfo method,object[] args){
+  return delegate {
+   try{method.Invoke(runtime,args);}
+   catch(System.Reflection.TargetInvocationException error){throw error.InnerException;}
+  };
+ }
 }
 '@
 $window=$null
@@ -233,6 +239,90 @@ try{
  Check ($null -eq (Get-Field 'managedLogSessions') -and $auth.state -ceq 'Fault' -and $auth.status -ceq 'Remote authorization timed out' -and $auth.processAlive -ceq 'observed_exited' -and $auth.transportReady -ceq 'not_connected') 'terminal authorization observed in final capture drain without reviving exited Remote'
  [void](Call-Host RefreshManagedRemote @())
  Check ($state.Snapshot()['status'] -ceq 'Remote authorization timed out' -and (Get-Field 'managedAuthFailure') -ceq 'Remote authorization timed out' -and !$runtime.TryAutoStartManagedRemote()) 'authorization failure survives later polls and forbids autostart'
+ # R02: the same private capture and Job, with a suspend/wake boundary.
+ $power=$runtime.GetType().GetMethod('QueuePowerBoundary',$flags)
+ [IO.File]::WriteAllText($fake,"@echo off"+[Environment]::NewLine+'echo Desktop Commander Remote is connected'+[Environment]::NewLine+'ping.exe -n 3 127.0.0.1 > NUL'+[Environment]::NewLine+'exit /b 9'+[Environment]::NewLine)
+ [void](Call-Host StartManagedCapture @($fake,$logs))
+ Check (Wait-State 'Ready') 'power recovery fixture reaches Ready'
+ $job=Get-Field 'managedProcess';$script:recoveryLaunches=0
+ [void]$power.Invoke($runtime,[object[]]@($true));[void]$power.Invoke($runtime,[object[]]@($false))
+ [void]$runtime.ObservedPowerBoundary
+ $deadline=[long](Get-Field 'powerResumeNotBefore')
+ [void]$advance.Invoke($runtime,[object[]]@([long]($deadline+100),$launch))
+ Check ($job.Running -and !$job.StopRequested -and $script:recoveryLaunches -eq 0 -and $state.Snapshot().state -ceq 'Reconnecting') 'wake never restarts the live owned Job even beyond grace'
+ Check (Wait-CrashFinalized) 'power recovery fixture fully exits and drains'
+ [void]$advance.Invoke($runtime,[object[]]@([long]($deadline-10),$launch))
+ [void]$advance.Invoke($runtime,[object[]]@([long]($deadline-1),$launch))
+ Check ($script:recoveryLaunches -eq 0 -and (Get-Field 'managedRecovery').Attempts -eq 0 -and (Get-Field 'managedRecovery').Pending) 'due retry waits for grace without consuming budget'
+ # A real pre-spawn refusal, injected at the second absence scan, must
+ # return the reservation instead of exhausting or consuming the budget.
+ $script:guardChecks=0
+ $boundaryGuard=[Action]{
+  $script:guardChecks++
+  if($script:guardChecks -eq 2){[void]$power.Invoke($runtime,[object[]]@($true));[void]$power.Invoke($runtime,[object[]]@($false))}
+ }
+ $prior=Read-Previous
+ $interruptedLaunch=[RdcEndSessionProbe]::ReflectLaunch($runtime,$guardCapture,[object[]]@([string]$fake,[string]$logs,$null,$boundaryGuard.PSObject.BaseObject))
+ [void]$advance.Invoke($runtime,[object[]]@($deadline,$interruptedLaunch))
+ Check ($script:guardChecks -eq 2 -and (Get-Field 'managedRecovery').Attempts -eq 0 -and (Get-Field 'managedRecovery').Pending -and [object]::ReferenceEquals($job,(Get-Field 'managedProcess')) -and (Read-Previous) -ceq $prior) 'pre-spawn power refusal returns retry reservation and keeps verified exit'
+ $deadline=[long](Get-Field 'powerResumeNotBefore')
+ [IO.File]::WriteAllText($fake,"@echo off"+[Environment]::NewLine+'echo Desktop Commander Remote is connected'+[Environment]::NewLine+'ping.exe -n 30 127.0.0.1 > NUL'+[Environment]::NewLine)
+ [void]$advance.Invoke($runtime,[object[]]@($deadline,$launch))
+ Check ($script:recoveryLaunches -eq 1 -and (Wait-State 'Ready') -and ![object]::ReferenceEquals($job,(Get-Field 'managedProcess'))) 'verified replacement Job and new capture admit fresh Ready'
+ [void](Call-Host StopManagedRemote @())
+ # A boundary arriving in the last absence scan must deny even an inert spawn.
+ $priorJob=Get-Field 'managedProcess';$prior=Read-Previous
+ $script:guardChecks=0
+ $boundaryGuard=[Action]{
+  $script:guardChecks++
+  if($script:guardChecks -eq 2){[void]$power.Invoke($runtime,[object[]]@($true));[void]$power.Invoke($runtime,[object[]]@($false))}
+ }
+ $denial=''
+ try{[void]$guardCapture.Invoke($runtime,[object[]]@([string]$fake,[string]$logs,$null,$boundaryGuard.PSObject.BaseObject))}catch{$denial=$_.Exception.GetBaseException().Message}
+ Check ($denial -ceq 'RC1_POWER_TRANSITION' -and $script:guardChecks -eq 2 -and [object]::ReferenceEquals($priorJob,(Get-Field 'managedProcess')) -and !$priorJob.Running -and $null -eq (Get-Field 'managedLogSessions') -and (Read-Previous) -ceq $prior) 'coalesced power transition before spawn preserves completed Job and previous log'
+ # Final auth drain must remain authoritative after sleep, including no LF.
+ [IO.File]::WriteAllBytes($payload,$utf8.GetBytes($terminal))
+ [IO.File]::WriteAllText($fake,"@echo off"+[Environment]::NewLine+'echo Desktop Commander Remote is connected'+[Environment]::NewLine+'ping.exe -n 2 127.0.0.1 > NUL'+[Environment]::NewLine+'powershell.exe -NoProfile -NonInteractive -File "'+$emit+'"'+[Environment]::NewLine+'exit /b 9'+[Environment]::NewLine)
+ [void](Call-Host StartManagedCapture @($fake,$logs))
+ Check (Wait-State 'Ready') 'post-wake EOF fixture reaches Ready before boundary'
+ [void]$power.Invoke($runtime,[object[]]@($true));[void]$power.Invoke($runtime,[object[]]@($false))
+ [void]$runtime.ObservedPowerBoundary
+ $job=Get-Field 'managedProcess';$watch=[Diagnostics.Stopwatch]::StartNew()
+ while($job.Running -and $watch.ElapsedMilliseconds -lt 5000){Start-Sleep -Milliseconds 20}
+ Check (Wait-CrashFinalized) 'quarantined Job completes with terminal auth suffix'
+ $script:recoveryLaunches=0
+ $deadline=[long](Get-Field 'powerResumeNotBefore')
+ [void]$advance.Invoke($runtime,[object[]]@([long]($deadline+1000),$launch))
+ Check ($script:recoveryLaunches -eq 0 -and $state.Snapshot().state -ceq 'Fault' -and $state.Snapshot().status -ceq 'Remote session expired') 'terminal auth without LF survives power and forbids retry'
+ [void](Call-Host StopManagedRemote @())
+ # A completed inert logout worker must not convert a stale confirmation
+ # into browser pairing after wake. A separate hard exit guard forbids real startup.
+ [IO.File]::WriteAllText($fake,"@echo off"+[Environment]::NewLine+'exit /b 0'+[Environment]::NewLine)
+ $logoutJob=New-Object RdcOwnerManagedProcess
+ try{
+  $logoutJob.Start($fake,'--yes @wonderwhy-er/desktop-commander@latest remote --logout',$root,(Join-Path $root 'logout-fixture.log'))
+  $watch=[Diagnostics.Stopwatch]::StartNew();$exitCode=0
+  while(!$logoutJob.TryGetCompletedExitCode([ref]$exitCode) -and $watch.ElapsedMilliseconds -lt 4000){Start-Sleep -Milliseconds 20}
+  Check ($logoutJob.TryGetCompletedExitCode([ref]$exitCode) -and $exitCode -eq 0) 'inert logout worker completed successfully'
+  Set-Field 'accountLogoutProcess' $logoutJob
+  Set-Field 'accountLogoutPowerEpoch' ([long]$runtime.ObservedPowerBoundary)
+  Set-Field 'accountLogoutDeadlineUtc' ([DateTime]::UtcNow.AddSeconds(60))
+  Set-Field 'exitRequested' $true
+  Set-Field 'autoStartPending' $true
+  [void]$power.Invoke($runtime,[object[]]@($true));[void]$power.Invoke($runtime,[object[]]@($false))
+  [void]$runtime.ObservedPowerBoundary
+  [void](Call-Host AdvanceManagedAccountSwitch @())
+  Check ([object]::ReferenceEquals($logoutJob,(Get-Field 'accountLogoutProcess'))) 'completed logout continuation waits during wake grace'
+  Set-Field 'powerResumeNotBefore' ([long]0)
+  [void](Call-Host AdvanceManagedAccountSwitch @())
+  Check ($null -eq (Get-Field 'accountLogoutProcess') -and (Get-Field 'accountSwitchFaultLatched') -and !(Get-Field 'autoStartPending') -and $state.Snapshot().status -ceq 'Authorization revoked; start Remote manually after power transition') 'completed logout after power boundary latches manual start without repeating logout or pairing'
+ }finally{
+  Set-Field 'exitRequested' $false
+  Set-Field 'accountLogoutProcess' $null
+  Set-Field 'accountSwitchFaultLatched' $false
+  if($logoutJob.HasStarted -and $logoutJob.Running){if(!$logoutJob.StopOwnedOnly(10000)){throw 'LOGOUT_FIXTURE_SURVIVOR'}}
+  $logoutJob.Dispose()
+ }
  # Deliver real native messages only to our isolated hidden test HWND.
  # No OS shutdown, broadcast, logoff, reboot or real Host process is used.
  [IO.File]::WriteAllText($fake,"@echo off"+[Environment]::NewLine+'echo Desktop Commander Remote is connected'+[Environment]::NewLine+'echo windows-end-session'+[Environment]::NewLine+'ping.exe -n 30 127.0.0.1 > NUL'+[Environment]::NewLine)
@@ -318,7 +408,7 @@ try{
  if($job){$job.Dispose()}
  if([IO.Path]::GetFileName($root) -cnotmatch '^RDC-HOST-LOG-[a-f0-9]{32}$' -or [IO.Path]::GetDirectoryName($root) -cne [IO.Path]::GetFullPath([IO.Path]::GetTempPath()).TrimEnd([char]92)){throw 'HOST_LOG_FIXTURE_SCOPE'}
  foreach($e in Get-ChildItem -LiteralPath $root -Force){
-  if(($e.Attributes -band [IO.FileAttributes]::ReparsePoint) -or @('Logs','npx.cmd','emit-tail.ps1','tail.bin') -cnotcontains $e.Name -or ($e.Name -cne 'Logs' -and $e.PSIsContainer)){throw 'HOST_LOG_FIXTURE_UNKNOWN'}
+  if(($e.Attributes -band [IO.FileAttributes]::ReparsePoint) -or @('Logs','npx.cmd','emit-tail.ps1','tail.bin','logout-fixture.log') -cnotcontains $e.Name -or ($e.Name -cne 'Logs' -and $e.PSIsContainer)){throw 'HOST_LOG_FIXTURE_UNKNOWN'}
  }
  if([IO.Directory]::Exists($logs)){
   foreach($e in Get-ChildItem -LiteralPath $logs -Force){

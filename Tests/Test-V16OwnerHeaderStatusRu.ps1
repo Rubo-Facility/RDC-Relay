@@ -45,6 +45,7 @@ $rows=@(
  @{State='Disconnected';Detail='External Remote presence unverified';Observed=$false;Name='Отключён';Info='Не удалось проверить наличие другого Remote'},
  @{State='Fault';Detail='Account switch refused; owned Remote remains stopped';Observed=$false;Name='Ошибка связи';Info='Смена аккаунта отклонена; Remote остановлен'},
  @{State='Fault';Detail='Authorization revoked; Remote restart failed';Observed=$false;Name='Ошибка связи';Info='Авторизация отозвана; запуск не удался'},
+ @{State='Fault';Detail='Authorization revoked; start Remote manually after power transition';Observed=$false;Name='Ошибка связи';Info='Авторизация отозвана; запустите Remote вручную'},
  @{State='Fault';Detail='Logout not confirmed; Remote remains stopped';Observed=$false;Name='Ошибка связи';Info='Выход не подтверждён; Remote остановлен'},
  @{State='Disconnected';Detail='RC1 Host ready to start pinned Remote';Observed=$false;Name='Отключён';Info=''},
  @{State='Disconnected';Detail='Host-owned Remote stopped';Observed=$false;Name='Отключён';Info=''},

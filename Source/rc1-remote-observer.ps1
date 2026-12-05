@@ -221,13 +221,29 @@ function Read-Rc1ObservedUtf8Lines([hashtable]$ob,[byte[]]$buffer,[int]$count){
 # if a callback throws after applying a side effect, never replay that entry.
 # Crucially, later complete lines in the same read survive the exception.
 # Private raw log text is kept only in this local observer, never IPC.
+function Sync-Rc1ObservedPowerBoundary([object]$owner,[hashtable]$ob){
+ # Old fixture sinks have no power contract. The production Host does.
+ if($null -eq $owner.PSObject.Properties['ObservedPowerBoundary']){return}
+ $revision=[long]$owner.ObservedPowerBoundary
+ if($revision -eq 0 -or $revision -eq [long]$ob.PowerBoundaryRevision){return}
+ $ob.PowerBoundaryRevision=$revision
+ $ob.LastReadyProofTicks=[long]0
+ $ob.MissingSinceTicks=[long]0
+ if($ob.State -ceq 'Ready' -or ($ob.State -ceq 'Reconnecting' -and
+    $ob.Detail -ceq 'Remote channel unconfirmed; awaiting new connectivity evidence')){
+  $ob.State='Reconnecting'
+  $ob.Detail='Remote power transition; awaiting new connectivity evidence'
+ }
+}
 function Invoke-Rc1ObservedPendingLines([object]$owner,[hashtable]$ob){
+ Sync-Rc1ObservedPowerBoundary $owner $ob
  if($null -eq $ob.PendingLines){return}
  while([int]$ob.PendingLineIndex -lt $ob.PendingLines.Length){
   $raw=[string]$ob.PendingLines[[int]$ob.PendingLineIndex]
   $ob.PendingLineIndex=[int]$ob.PendingLineIndex+1
   $marker=Get-Rc1ObservedMarker ($raw.TrimEnd([char]13))
   if($null -eq $marker){continue}
+  if([long]$ob.PowerBoundaryRevision -ne 0 -and $marker.State -cne 'Fault'){continue}
   if($marker.State){
    $ob.State=$marker.State;$ob.Detail=$marker.Detail
    $ob.LastReadyProofTicks=if($marker.State -ceq 'Ready'){
@@ -260,6 +276,7 @@ function Initialize-Rc1RemoteObserver([object]$owner){
  return $ob
 }
 function Invoke-Rc1RemoteObserverPoll([object]$owner,[hashtable]$ob){
+ Sync-Rc1ObservedPowerBoundary $owner $ob
  if(-not (Test-Rc1ObservedRemoteIdentity $ob)){
   # Passive reacquisition after legacy launcher's own restart. Its fresh
   # PID, birth, session, pinned command and private log must all match.
