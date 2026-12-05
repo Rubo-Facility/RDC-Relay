@@ -1221,6 +1221,99 @@ public sealed class RdcOwnerCrashRecovery {
   Reset();return true;
  }
 }
+// NEXT-R05 candidate preference. Explicit tokens, bounded reads, and no
+// interpretation of missing/unreadable/invalid paths as an authorization.
+public static class RdcOwnerNoticePreference {
+ public static string CurrentPath {
+  get{return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+   "RDCRelayOwnerPilot","notifications.preference");}
+ }
+ static bool TryAttributes(string path,out FileAttributes attributes){
+  attributes=0;
+  try{attributes=File.GetAttributes(path);return true;}
+  catch(FileNotFoundException){return false;}
+  catch(DirectoryNotFoundException){return false;}
+ }
+ static string ValidatePath(string path){
+  if(String.IsNullOrWhiteSpace(path)||path.Length<3||!Char.IsLetter(path[0])||
+     path[1]!=':'||(path[2]!='\\'&&path[2]!='/'))
+   throw new InvalidOperationException("RDC_NOTICE_PATH_REQUIRED");
+  string full=Path.GetFullPath(path);
+  if(String.IsNullOrEmpty(Path.GetFileName(full)))
+   throw new InvalidOperationException("RDC_NOTICE_FILE_REQUIRED");
+  for(var parent=new DirectoryInfo(Path.GetDirectoryName(full));parent!=null;parent=parent.Parent){
+   FileAttributes attrs;
+   if(TryAttributes(parent.FullName,out attrs)&&
+      ((attrs&FileAttributes.ReparsePoint)!=0||(attrs&FileAttributes.Directory)==0))
+    throw new InvalidOperationException("RDC_NOTICE_PARENT_UNSAFE");
+  }
+  FileAttributes file;
+  if(TryAttributes(full,out file)&&
+     (file&(FileAttributes.Directory|FileAttributes.ReparsePoint))!=0)
+   throw new InvalidOperationException("RDC_NOTICE_FILE_UNSAFE");
+  return full;
+ }
+ static bool MatchesToken(string full,byte[] expected){
+  using(var stream=new FileStream(full,FileMode.Open,FileAccess.Read,FileShare.Read)){
+   if(stream.Length!=expected.Length)return false;
+   foreach(byte value in expected)if(stream.ReadByte()!=value)return false;
+   return stream.ReadByte()==-1;
+  }
+ }
+ public static bool Enabled(string path){
+  try{
+   string full=ValidatePath(path);
+   FileAttributes attrs;
+   if(!TryAttributes(full,out attrs))return true;
+   if((attrs&(FileAttributes.Directory|FileAttributes.ReparsePoint))!=0)return false;
+   return MatchesToken(full,Encoding.ASCII.GetBytes("enabled-v1"));
+  }catch{return false;}
+ }
+ public static void Set(string path,bool enabled){
+  string full=ValidatePath(path);
+  string dir=Path.GetDirectoryName(full);
+  Directory.CreateDirectory(dir);
+  ValidatePath(full);
+  string temp=Path.Combine(dir,"notifications-"+Guid.NewGuid().ToString("N")+".tmp");
+  bool created=false;
+  try{
+   byte[] token=Encoding.ASCII.GetBytes(enabled?"enabled-v1":"disabled-v1");
+   using(var stream=new FileStream(temp,FileMode.CreateNew,FileAccess.Write,FileShare.None)){
+    created=true;stream.Write(token,0,token.Length);stream.Flush(true);
+   }
+   ValidatePath(full);
+   FileAttributes attrs;
+   if(TryAttributes(full,out attrs))File.Replace(temp,full,null);
+   else File.Move(temp,full);
+   if(!MatchesToken(ValidatePath(full),token)||Enabled(full)!=enabled)
+    throw new IOException("RDC_NOTICE_SETTING_VERIFY_FAILED");
+  }finally{if(created&&File.Exists(temp))File.Delete(temp);}
+ }
+}
+
+// NEXT-R05: bounded, presentation-independent incident decision.
+// The caller supplies authoritative terminal evidence, not visual captions.
+// One incident ends only on explicit cancellation/new intent or confirmed recovery.
+public enum RdcOwnerNoticeKind { None=0, RecoveryRequired=1, AuthorizationRequired=2 }
+public sealed class RdcOwnerNoticePolicy {
+ int consumed;
+ // Record an eligible incident even when presentation is unavailable/disabled.
+ // Never replay it on a later tick, preference enable or shell recovery.
+ public RdcOwnerNoticeKind Observe(bool terminalAuthorization,bool terminalRecovery,
+                                  bool enabled,bool presentationAllowed){
+  int current=(terminalRecovery?1:0)|(terminalAuthorization?2:0);
+  int unseen=current&~consumed;
+  if(current==0)return RdcOwnerNoticeKind.None;
+  bool authorizationDominates=((current|consumed)&2)!=0;
+  consumed|=current;
+  if(!enabled||!presentationAllowed)return RdcOwnerNoticeKind.None;
+  if((unseen&2)!=0)return RdcOwnerNoticeKind.AuthorizationRequired;
+  if(!authorizationDominates&&(unseen&1)!=0)return RdcOwnerNoticeKind.RecoveryRequired;
+  return RdcOwnerNoticeKind.None;
+ }
+ public void EndIncident(){consumed=0;}
+}
+
 public sealed class RdcOwnerRuntime : IDisposable {
  readonly object gate=new object();
  readonly string sourceRoot, guiScript, stateRoot, ticketFile, instance, generation, trialRoot;
