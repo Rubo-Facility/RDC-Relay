@@ -92,4 +92,118 @@ try{
  }finally{if(Test-Path -LiteralPath $link){[IO.Directory]::Delete($link)}}
  Check (@(Get-ChildItem -LiteralPath $prefRoot -Recurse -Filter '*.tmp').Count -eq 0) 'no temporary marker remains'
 }finally{Remove-Item -LiteralPath $prefRoot -Recurse -Force}
+
+# Real Host decision and click admission, no constructor, shell or actual preference.
+$flags=[Reflection.BindingFlags]'Instance,NonPublic'
+$r=[Runtime.Serialization.FormatterServices]::GetUninitializedObject([RdcOwnerRuntime])
+function Put($name,$value){$r.GetType().GetField($name,$flags).SetValue($r,$value)}
+function Call($name,[object[]]$argsForCall){$r.GetType().GetMethod($name,$flags).Invoke($r,$argsForCall)}
+Put 'managedMode' $true
+Put 'managedAuthFailure' ''
+Put 'managedState' 'Reconnecting'
+Put 'managedDetail' 'Remote session expired'
+Check ((Call 'CurrentNoticeKind' @()).ToString() -ceq 'None') 'visual caption alone cannot produce authorization notice'
+Put 'managedAuthFailure' 'Remote channel unavailable'
+Check ((Call 'CurrentNoticeKind' @()).ToString() -ceq 'None') 'generic channel failure is quiet'
+Put 'managedAuthFailure' 'Remote session expired'
+Check ((Call 'ObserveManagedNotice' @($true)).ToString() -ceq 'AuthorizationRequired') 'Host terminal latch routes to notice policy'
+Check ((Call 'ObserveManagedNotice' @($true)).ToString() -ceq 'None') 'Host repeats are quiet'
+Put 'observedMode' $true
+Check ((Call 'CurrentNoticeKind' @()).ToString() -ceq 'None') 'observed mode cannot notify'
+Put 'observedMode' $false
+Put 'trialRoot' 'fixture-only'
+Check ((Call 'CurrentNoticeKind' @()).ToString() -ceq 'None') 'trial cannot emit live alert'
+Put 'trialRoot' $null
+Put 'autoStartPending' $true
+Check ((Call 'CurrentNoticeKind' @()).ToString() -ceq 'None') 'pending autostart cannot expose notification activation'
+Put 'autoStartPending' $false
+Put 'accountSwitchFaultLatched' $true
+Check ((Call 'CurrentNoticeKind' @()).ToString() -ceq 'None') 'explicit account switch fault is not unsolicited alert'
+Put 'accountSwitchFaultLatched' $false
+$job=New-Object RdcOwnerManagedProcess
+try{
+ Put 'managedProcess' $job
+ $job.GetType().GetField('stopRequested',$flags).SetValue($job,$true)
+ Check ((Call 'CurrentNoticeKind' @()).ToString() -ceq 'None') 'stop-requested Job cannot notify even with late terminal auth'
+ $job.GetType().GetField('stopRequested',$flags).SetValue($job,$false)
+ Put 'managedAuthFailure' ''
+ $recovery=New-Object RdcOwnerCrashRecovery
+ $recovery.Block()
+ Put 'managedRecovery' $recovery
+ Put 'managedRecoveryIntent' $true
+ Check ((Call 'CurrentNoticeKind' @()).ToString() -ceq 'None') 'unverified completed Job cannot produce recovery alert'
+}finally{Put 'managedProcess' $null;$job.Dispose()}
+Check ((Call 'CurrentNoticeKind' @()).ToString() -ceq 'RecoveryRequired') 'admitted recovery refused with no replacement is actionable'
+Put 'managedRecoveryIntent' $false
+Check ((Call 'CurrentNoticeKind' @()).ToString() -ceq 'None') 'cancelled recovery is quiet'
+Put 'managedRecoveryIntent' $true
+$recovery.Reset();[void]$recovery.Schedule(100)
+Check ((Call 'CurrentNoticeKind' @()).ToString() -ceq 'None') 'pending retry is quiet'
+$recovery.Block()
+Put 'managedAuthFailure' 'Remote authorization timed out'
+Check ((Call 'CurrentNoticeKind' @()).ToString() -ceq 'AuthorizationRequired') 'terminal auth outranks exhausted recovery'
+[void](Call 'EndNoticeIncident' @())
+Check ((Call 'ObserveManagedNotice' @($false)).ToString() -ceq 'None') 'unavailable presentation consumes Host incident'
+Check ((Call 'ObserveManagedNotice' @($true)).ToString() -ceq 'None') 'no replay on availability restoration'
+$a=New-Object RdcOwnerNoticeActivation
+Put 'noticeActivation' $a
+$auth=[RdcOwnerNoticeKind]::AuthorizationRequired
+$retry=[RdcOwnerNoticeKind]::RecoveryRequired
+Check (!(Call 'ConsumeNoticeClick' @([long]100,$true,$true))) 'unarmed callback cannot open'
+$a.Arm($auth,100)
+Check ((Call 'ConsumeNoticeClick' @([long]101,$true,$true))) 'current authorized click admitted once'
+Check (!(Call 'ConsumeNoticeClick' @([long]102,$true,$true))) 'duplicate callback denied'
+$a.Arm($auth,100)
+Check (!(Call 'ConsumeNoticeClick' @([long]160,$true,$true))) 'expired callback denied'
+$a.Arm($auth,100)
+Check (!(Call 'ConsumeNoticeClick' @([long]99,$true,$true))) 'monotonic regression denied'
+$a.Arm($auth,100)
+Check (!(Call 'ConsumeNoticeClick' @([long]101,$false,$true))) 'disabled preference denies callback'
+$a.Arm($auth,100)
+Check (!(Call 'ConsumeNoticeClick' @([long]101,$true,$false))) 'unavailable presentation denies callback'
+$a.Arm($retry,100)
+Check (!(Call 'ConsumeNoticeClick' @([long]101,$true,$true))) 'stale category denied'
+$a.Arm($auth,100)
+Put 'exitRequested' $true
+Check (!(Call 'ConsumeNoticeClick' @([long]101,$true,$true))) 'exit denies callback'
+Put 'exitRequested' $false
+$a.Arm($auth,100)
+[void](Call 'EndNoticeIncident' @())
+Check (!(Call 'ConsumeNoticeClick' @([long]101,$true,$true))) 'resolved incident disarms callback'
+$static=[Reflection.BindingFlags]'Static,NonPublic'
+$body=[RdcOwnerRuntime].GetMethod('NoticeBody',$static)
+foreach($locale in @('ru-RU','en-US')){
+ $catalog=[RdcUiLanguage]::LoadResources($src,$locale)
+ foreach($row in @(@{Kind=$auth;Key='tray.notice.authorizationRequired'},@{Kind=$retry;Key='tray.notice.recoveryRequired'})){
+  $text=$body.Invoke($null,[object[]]@($row.Kind,$catalog))
+  Check ($text -ceq $catalog[$row.Key] -and $text.Length -le 128 -and $text.Contains('RDC Relay')) ('fixed localized actionable message '+$locale+' '+$row.Kind)
+ }
+}
+# Native menu instance only; fake command handler and disposable preference.
+$script:noticeActions=New-Object 'System.Collections.Generic.List[string]'
+$callback=[Action[string]]{param($verb)[void]$script:noticeActions.Add($verb)}
+$menu=New-Object RdcOwnerTrayMenu -ArgumentList @($callback)
+try{
+ $items=$menu.Menu.Items
+ Check ($items.IndexOf($menu.NotificationsItem) -eq ($items.IndexOf($menu.AutoUpdateItem)+1)) 'notification toggle adjacent to auto-update'
+ $check=[RdcOwnerAccountMenuRenderer].GetMethod('IsCheckItem',$static)
+ Check ($menu.NotificationsItem.CheckOnClick -and $check.Invoke($null,[object[]]@($menu.NotificationsItem))) 'native checkbox and existing renderer'
+ foreach($locale in @('ru-RU','en-US')){
+  $catalog=[RdcUiLanguage]::LoadResources($src,$locale)
+  $menu.ApplyLanguage($locale,$catalog)
+  Check ($menu.NotificationsItem.Text -ceq $catalog['tray.menu.notifications'] -and $menu.NotificationsItem.ToolTipText -ceq $catalog['tray.menu.notificationsTooltip']) ('localized label and scope '+$locale)
+ }
+ $menu.RefreshNotifications($true,$true)
+ $menu.NotificationsItem.PerformClick()
+ Check (!$menu.NotificationsItem.Checked -and $script:noticeActions[-1] -ceq 'NOTIFICATIONS_OFF') 'toggle requests OFF only'
+ $menu.RefreshNotifications($true,$true)
+ Check ($menu.NotificationsItem.Checked) 'authoritative readback restores check after failed write'
+ $menu.RefreshNotifications($false,$true)
+ $menu.NotificationsItem.PerformClick()
+ Check ($menu.NotificationsItem.Checked -and $script:noticeActions[-1] -ceq 'NOTIFICATIONS_ON') 'toggle requests ON only'
+ $menu.RefreshNotifications($false,$false)
+ $count=$script:noticeActions.Count
+ $menu.NotificationsItem.PerformClick()
+ Check (!$menu.NotificationsItem.Checked -and !$menu.NotificationsItem.Enabled -and $script:noticeActions.Count -eq $count) 'disabled toggle cannot dispatch'
+}finally{$menu.Dispose()}
 "RDC_NOTICE_POLICY_PASS=$n FAIL=0"

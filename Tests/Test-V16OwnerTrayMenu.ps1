@@ -53,7 +53,7 @@ try{
  $labels=@($items|ForEach-Object{if($_ -is [Windows.Forms.ToolStripSeparator]){'---'}else{$_.Text}})
  $expected=@(
   'Открыть окно RDC Relay','---','Сменить аккаунт','Переподключить','Запустить','Автоподключение','---',
-  'Управление устройствами','Выводить остаток вызовов','---','Автозапуск','Автообновление','Язык / Language',
+  'Управление устройствами','Выводить остаток вызовов','---','Автозапуск','Автообновление','Уведомления','Язык / Language',
   'Справка о программе','---','Завершить RDC Relay')
  Check ($labels.Count -eq $expected.Count -and
   [string]::Join('|',$labels) -ceq [string]::Join('|',$expected)) 'native tray groups: open / account actions / devices+quota+auto-update / Help / exit, four separators'

@@ -251,6 +251,19 @@ try{
  [void]$advance.Invoke($runtime,[object[]]@([long]($deadline+100),$launch))
  Check ($job.Running -and !$job.StopRequested -and $script:recoveryLaunches -eq 0 -and $state.Snapshot().state -ceq 'Reconnecting') 'wake never restarts the live owned Job even beyond grace'
  Check (Wait-CrashFinalized) 'power recovery fixture fully exits and drains'
+ # Reuse the real completed private Job in an uninitialized decision-only Host.
+ # No constructor, timer, actual notification, provider or preference is touched.
+ $decision=[Runtime.Serialization.FormatterServices]::GetUninitializedObject([RdcOwnerRuntime])
+ $decision.GetType().GetField('managedMode',$flags).SetValue($decision,$true)
+ $decision.GetType().GetField('managedProcess',$flags).SetValue($decision,$job)
+ $decision.GetType().GetField('managedRecoveryIntent',$flags).SetValue($decision,$true)
+ $budget=New-Object RdcOwnerCrashRecovery;$budget.Block()
+ $decision.GetType().GetField('managedRecovery',$flags).SetValue($decision,$budget)
+ $kindMethod=$decision.GetType().GetMethod('CurrentNoticeKind',$flags)
+ Check ($kindMethod.Invoke($decision,$null).ToString() -ceq 'RecoveryRequired') 'verified completed Job and terminal recovery produce actionable notice'
+ $budget.Reset();[void]$budget.Schedule(100)
+ Check ($kindMethod.Invoke($decision,$null).ToString() -ceq 'None') 'same completed Job with pending recovery remains quiet'
+ $decision.GetType().GetField('managedProcess',$flags).SetValue($decision,$null)
  [void]$advance.Invoke($runtime,[object[]]@([long]($deadline-10),$launch))
  [void]$advance.Invoke($runtime,[object[]]@([long]($deadline-1),$launch))
  Check ($script:recoveryLaunches -eq 0 -and (Get-Field 'managedRecovery').Attempts -eq 0 -and (Get-Field 'managedRecovery').Pending) 'due retry waits for grace without consuming budget'
