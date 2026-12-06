@@ -21,5 +21,6 @@
 | 10 | Programmer | 💻 Программист 10 | 2026-11-29 | AI DevBook main@e74d9d325cd1bd39f248c66f54a309441c47eafe; ARCH-REL-002: Unknown external Remote; owner-authorized correction, isolated tests; no live Remote or release action |
 | 11 | Programmer | 💻 Программист 11 | 2026-12-01 | Новый рабочий чат; AI DevBook main@e74d9d325cd1bd39f248c66f54a309441c47eafe; ожидает handoff предыдущего программиста по 1.6.2; без изменений продукта и работающего Remote |
 | 12 | Programmer | 💻 Программист 12 | 2026-12-02 | Новый рабочий чат; AI DevBook main@e74d9d325cd1bd39f248c66f54a309441c47eafe; роль назначена пользователем, ожидание поручения; без изменения продукта и работающего Remote |
+| 13 | Programmer | 💻 Программист 13 | 2026-12-06 | AI DevBook main@e74d9d325cd1bd39f248c66f54a309441c47eafe; owner-authorized NEXT-R07, isolated feature/next-r07-tray-graphics; no installed product or running Remote changes. Prior same-chat local registration in bug-recovery worktree was not published. |
 
 **Правило:** перед следующей записью читать актуальную версию файла, проверять уже существующую запись и сохранять с защитой от конкурентной правки. Только подтверждённая запись резервирует номер. Реестр — метаданные разработки, не часть Setup/Portable или стабильной ветки.
