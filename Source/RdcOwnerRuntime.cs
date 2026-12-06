@@ -249,7 +249,7 @@ public class RdcMenuColorTable : ProfessionalColorTable {
 // ToolStripMenuItem still owns Checked/CheckOnClick, keyboard and accessibility.
 public class RdcOwnerAccountMenuRenderer : ToolStripProfessionalRenderer {
     // Both Account and tray share the same user-affordance painter.
-    // Names are intentionally bounded to the four known checkbox actions.
+    // Names are intentionally bounded to known checkbox actions.
     private const string QuotaItemName = "rc1-quota-display-toggle";
     private const string AutoUpdateItemName = "rc1-auto-update-toggle";
     private const string TrayQuotaItemName = "rc1-tray-quota-toggle";
@@ -259,6 +259,7 @@ public class RdcOwnerAccountMenuRenderer : ToolStripProfessionalRenderer {
         if (item == null) return false;
         return item.Name == QuotaItemName || item.Name == AutoUpdateItemName ||
                item.Name == TrayQuotaItemName || item.Name == TrayAutoUpdateItemName ||
+               item.Name == "rc1-tray-notifications-toggle" ||
                item.Name == "rc1-auto-connect-toggle" || item.Name == "rc1-tray-auto-connect-toggle" ||
                item.Name == "rc1-tray-auto-start-toggle" ||
                item.Name == "rc1-tray-language_ru" || item.Name == "rc1-tray-language_en";
@@ -556,7 +557,7 @@ public sealed class RdcOwnerLanguageContextMenuStrip : RdcOwnerPaddedContextMenu
 public sealed class RdcOwnerTrayMenu : IDisposable {
  public readonly ContextMenuStrip Menu=new RdcOwnerPaddedContextMenuStrip();
  public readonly ToolStripMenuItem OpenItem,SwitchItem,ReconnectItem,
-  DevicesItem,QuotaItem,AutoUpdateItem,AutoConnectItem,AutoStartItem,StartStopItem,HelpItem,ExitItem,
+  DevicesItem,QuotaItem,AutoUpdateItem,NotificationsItem,AutoConnectItem,AutoStartItem,StartStopItem,HelpItem,ExitItem,
   LanguageItem,LanguageRussianItem,LanguageEnglishItem;
  // The tray command is based on the last Host-owned state, never the localized label.
  bool ownedRunning;
@@ -579,6 +580,11 @@ public sealed class RdcOwnerTrayMenu : IDisposable {
   AutoUpdateItem.CheckOnClick=true;
   AutoUpdateItem.ToolTipText="Установка при запуске; поиск обновлений и ручная кнопка работают отдельно";
   AutoUpdateItem.Click+=(s,e)=>onClick(AutoUpdateItem.Checked?"AUTO_UPDATE_ON":"AUTO_UPDATE_OFF");
+  NotificationsItem=new ToolStripMenuItem("Уведомления");
+  NotificationsItem.Name="rc1-tray-notifications-toggle";
+  NotificationsItem.CheckOnClick=true;
+  NotificationsItem.ToolTipText="Фоновые предупреждения, требующие вашего действия";
+  NotificationsItem.Click+=(s,e)=>onClick(NotificationsItem.Checked?"NOTIFICATIONS_ON":"NOTIFICATIONS_OFF");
   AutoStartItem=new ToolStripMenuItem("Автозапуск");
   AutoStartItem.Name="rc1-tray-auto-start-toggle";
   AutoStartItem.CheckOnClick=true;
@@ -617,6 +623,7 @@ public sealed class RdcOwnerTrayMenu : IDisposable {
   Menu.Items.Add(new ToolStripSeparator());
   Menu.Items.Add(AutoStartItem);
   Menu.Items.Add(AutoUpdateItem);
+  Menu.Items.Add(NotificationsItem);
   Menu.Items.Add(LanguageItem);
   Menu.Items.Add(HelpItem);
   Menu.Items.Add(new ToolStripSeparator());
@@ -706,6 +713,7 @@ public sealed class RdcOwnerTrayMenu : IDisposable {
   QuotaItem.Checked=quotaEnabled;
   AutoUpdateItem.Enabled=!shuttingDown;
   AutoUpdateItem.Checked=autoUpdateEnabled;
+  NotificationsItem.Enabled=!shuttingDown;
   AutoStartItem.Enabled=false;
   AutoStartItem.Checked=false;
   AutoConnectItem.Enabled=managed&&!observed&&!accountBusy&&!shuttingDown;
@@ -717,6 +725,9 @@ public sealed class RdcOwnerTrayMenu : IDisposable {
   HelpItem.Enabled=!shuttingDown;
   ExitItem.Enabled=!shuttingDown;
  }
+ public void RefreshNotifications(bool enabled,bool allowed){
+  NotificationsItem.Checked=enabled;NotificationsItem.Enabled=allowed;
+ }
  public void ApplyLanguage(string locale,IDictionary<string,string> catalog){
   OpenItem.Text=RdcUiLanguage.Text(catalog,"tray.menu.openWindow","Открыть окно RDC Relay");
   SwitchItem.Text=RdcUiLanguage.Text(catalog,"tray.menu.switchAccount","Сменить аккаунт");
@@ -726,6 +737,8 @@ public sealed class RdcOwnerTrayMenu : IDisposable {
   AutoStartItem.Text=RdcUiLanguage.Text(catalog,"tray.menu.autoStart","Автозапуск");
   AutoStartItem.ToolTipText=RdcUiLanguage.Text(catalog,"tray.menu.autoStartTooltip","Запуск RDC Relay в трее при входе в Windows. Фактическое разрешение — в параметрах автозагрузки Windows.");
   AutoUpdateItem.Text=RdcUiLanguage.Text(catalog,"tray.menu.autoUpdate","Автообновление");
+  NotificationsItem.Text=RdcUiLanguage.Text(catalog,"tray.menu.notifications","Уведомления");
+  NotificationsItem.ToolTipText=RdcUiLanguage.Text(catalog,"tray.menu.notificationsTooltip","Фоновые предупреждения, требующие вашего действия");
   AutoConnectItem.Text=RdcUiLanguage.Text(catalog,"tray.menu.autoConnect","Автоподключение");
   AutoConnectItem.ToolTipText=RdcUiLanguage.Text(catalog,"tray.menu.autoConnectTooltip","Запуск Remote при следующем запуске RDC Relay.");
   AutoUpdateItem.ToolTipText=RdcUiLanguage.Text(catalog,"tray.menu.autoUpdateTooltip",
@@ -1221,6 +1234,114 @@ public sealed class RdcOwnerCrashRecovery {
   Reset();return true;
  }
 }
+// NEXT-R05 candidate preference. Explicit tokens, bounded reads, and no
+// interpretation of missing/unreadable/invalid paths as an authorization.
+public static class RdcOwnerNoticePreference {
+ public static string CurrentPath {
+  get{return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+   "RDCRelayOwnerPilot","notifications.preference");}
+ }
+ static bool TryAttributes(string path,out FileAttributes attributes){
+  attributes=0;
+  try{attributes=File.GetAttributes(path);return true;}
+  catch(FileNotFoundException){return false;}
+  catch(DirectoryNotFoundException){return false;}
+ }
+ static string ValidatePath(string path){
+  if(String.IsNullOrWhiteSpace(path)||path.Length<3||!Char.IsLetter(path[0])||
+     path[1]!=':'||(path[2]!='\\'&&path[2]!='/'))
+   throw new InvalidOperationException("RDC_NOTICE_PATH_REQUIRED");
+  string full=Path.GetFullPath(path);
+  if(String.IsNullOrEmpty(Path.GetFileName(full)))
+   throw new InvalidOperationException("RDC_NOTICE_FILE_REQUIRED");
+  for(var parent=new DirectoryInfo(Path.GetDirectoryName(full));parent!=null;parent=parent.Parent){
+   FileAttributes attrs;
+   if(TryAttributes(parent.FullName,out attrs)&&
+      ((attrs&FileAttributes.ReparsePoint)!=0||(attrs&FileAttributes.Directory)==0))
+    throw new InvalidOperationException("RDC_NOTICE_PARENT_UNSAFE");
+  }
+  FileAttributes file;
+  if(TryAttributes(full,out file)&&
+     (file&(FileAttributes.Directory|FileAttributes.ReparsePoint))!=0)
+   throw new InvalidOperationException("RDC_NOTICE_FILE_UNSAFE");
+  return full;
+ }
+ static bool MatchesToken(string full,byte[] expected){
+  using(var stream=new FileStream(full,FileMode.Open,FileAccess.Read,FileShare.Read)){
+   if(stream.Length!=expected.Length)return false;
+   foreach(byte value in expected)if(stream.ReadByte()!=value)return false;
+   return stream.ReadByte()==-1;
+  }
+ }
+ public static bool Enabled(string path){
+  try{
+   string full=ValidatePath(path);
+   FileAttributes attrs;
+   if(!TryAttributes(full,out attrs))return true;
+   if((attrs&(FileAttributes.Directory|FileAttributes.ReparsePoint))!=0)return false;
+   return MatchesToken(full,System.Text.Encoding.ASCII.GetBytes("enabled-v1"));
+  }catch{return false;}
+ }
+ public static void Set(string path,bool enabled){
+  string full=ValidatePath(path);
+  string dir=Path.GetDirectoryName(full);
+  Directory.CreateDirectory(dir);
+  ValidatePath(full);
+  string temp=Path.Combine(dir,"notifications-"+Guid.NewGuid().ToString("N")+".tmp");
+  bool created=false;
+  try{
+   byte[] token=System.Text.Encoding.ASCII.GetBytes(enabled?"enabled-v1":"disabled-v1");
+   using(var stream=new FileStream(temp,FileMode.CreateNew,FileAccess.Write,FileShare.None)){
+    created=true;stream.Write(token,0,token.Length);stream.Flush(true);
+   }
+   ValidatePath(full);
+   FileAttributes attrs;
+   if(TryAttributes(full,out attrs))File.Replace(temp,full,null);
+   else File.Move(temp,full);
+   if(!MatchesToken(ValidatePath(full),token)||Enabled(full)!=enabled)
+    throw new IOException("RDC_NOTICE_SETTING_VERIFY_FAILED");
+  }finally{if(created&&File.Exists(temp))File.Delete(temp);}
+ }
+}
+
+// NEXT-R05: bounded, presentation-independent incident decision.
+// The caller supplies authoritative terminal evidence, not visual captions.
+// One incident ends only on explicit cancellation/new intent or confirmed recovery.
+public enum RdcOwnerNoticeKind { None=0, RecoveryRequired=1, AuthorizationRequired=2 }
+public sealed class RdcOwnerNoticePolicy {
+ int consumed;
+ // Record an eligible incident even when presentation is unavailable/disabled.
+ // Never replay it on a later tick, preference enable or shell recovery.
+ public RdcOwnerNoticeKind Observe(bool terminalAuthorization,bool terminalRecovery,
+                                  bool enabled,bool presentationAllowed){
+  int current=(terminalRecovery?1:0)|(terminalAuthorization?2:0);
+  int unseen=current&~consumed;
+  if(current==0)return RdcOwnerNoticeKind.None;
+  bool authorizationDominates=((current|consumed)&2)!=0;
+  consumed|=current;
+  if(!enabled||!presentationAllowed)return RdcOwnerNoticeKind.None;
+  if((unseen&2)!=0)return RdcOwnerNoticeKind.AuthorizationRequired;
+  if(!authorizationDominates&&(unseen&1)!=0)return RdcOwnerNoticeKind.RecoveryRequired;
+  return RdcOwnerNoticeKind.None;
+ }
+ public void EndIncident(){consumed=0;}
+}
+
+// NotifyIcon does not provide an incident identifier in click callbacks.
+// Keep a single bounded opportunity to open the existing application window.
+public sealed class RdcOwnerNoticeActivation {
+ RdcOwnerNoticeKind armed;
+ long expires;
+ public void Disarm(){armed=RdcOwnerNoticeKind.None;expires=0;}
+ public void Arm(RdcOwnerNoticeKind kind,long now){
+  if(kind==RdcOwnerNoticeKind.None){Disarm();return;}
+  armed=kind;expires=now+60;
+ }
+ public bool TryTake(RdcOwnerNoticeKind current,long now,bool enabled,bool allowed){
+  bool accept=enabled&&allowed&&armed!=RdcOwnerNoticeKind.None&&armed==current&&now>=expires-60&&now<expires;
+  Disarm();return accept;
+ }
+}
 public sealed class RdcOwnerRuntime : IDisposable {
  readonly object gate=new object();
  readonly string sourceRoot, guiScript, stateRoot, ticketFile, instance, generation, trialRoot;
@@ -1257,6 +1378,7 @@ public sealed class RdcOwnerRuntime : IDisposable {
  void ApplyPendingPowerBoundary(){
   long notice=Interlocked.Read(ref powerNotice);
   if(notice==powerApplied)return;
+  DisarmNotice(); // Never carry an actionable balloon across a power boundary.
   PowerFence.PowerBoundary((notice&1L)!=0);
   if((notice&1L)==0)powerResumeNotBefore=RecoveryNow()+PowerResumeGraceSeconds;
   managedReadyEvidenceUtc=DateTime.MinValue;
@@ -1314,6 +1436,12 @@ public sealed class RdcOwnerRuntime : IDisposable {
  bool managedExitReported=false,managedCaptureSummaryReported=false;
  bool managedAuthPendingObserved=false,managedLaunchRollback=false;
  RdcOwnerCrashRecovery managedRecovery;
+ RdcOwnerNoticePolicy noticePolicy;
+ RdcOwnerNoticeActivation noticeActivation;
+ RdcOwnerNoticePolicy NoticePolicy {get{if(noticePolicy==null)noticePolicy=new RdcOwnerNoticePolicy();return noticePolicy;}}
+ RdcOwnerNoticeActivation NoticeActivation {get{if(noticeActivation==null)noticeActivation=new RdcOwnerNoticeActivation();return noticeActivation;}}
+ void DisarmNotice(){if(noticeActivation!=null)noticeActivation.Disarm();}
+ void EndNoticeIncident(){if(noticePolicy!=null)noticePolicy.EndIncident();DisarmNotice();}
  RdcOwnerCrashRecovery CrashRecovery {get{if(managedRecovery==null)managedRecovery=new RdcOwnerCrashRecovery();return managedRecovery;}}
  bool managedRecoveryIntent=false,managedRecoveryLaunch=false,managedRecoveryExitEligible=false,managedRecoveryAuthPending=false,managedRecoveryBlocked=false,managedRecoveryFinalUncertain=false;
  bool RecoveryPending {get{return managedRecovery!=null&&managedRecovery.Pending;}}
@@ -1517,6 +1645,8 @@ public sealed class RdcOwnerRuntime : IDisposable {
    // Grouped native tray menu; no read-only status filler.
    tray.ContextMenuStrip=trayMenu.Menu;
    tray.DoubleClick+=(s,e)=>OpenGui();
+   tray.BalloonTipClicked+=OnNoticeClicked;
+   tray.BalloonTipClosed+=OnNoticeClosed;
    trayFrameTimer.Interval=40; // 160ms color fades at 4 ticks; cached frames
    trayFrameTimer.Tick+=(s,e)=>{
     lock(gate){
@@ -1575,6 +1705,7 @@ public sealed class RdcOwnerRuntime : IDisposable {
        !reopenAfterModeChange && DateTime.UtcNow>=nextAutoStartUtc)
        TryAutoStartManagedRemote();
      }
+     AdvanceManagedNotice();
      if(reopenSignal!=null && reopenSignal.WaitOne(0) && !exitRequested){
       Append("host","verified local GUI activation requested");
       OpenGui();
@@ -1639,7 +1770,7 @@ public sealed class RdcOwnerRuntime : IDisposable {
    try{if(idleUpgradeSignal!=null)idleUpgradeSignal.Dispose();}catch{}
    try{if(guiReadySignal!=null)guiReadySignal.Dispose();}catch{}
    try{if(hostReadySignal!=null)hostReadySignal.Dispose();}catch{}
-   try{tray.Visible=false;tray.Dispose();}catch{}
+   try{DisarmNotice();tray.BalloonTipClicked-=OnNoticeClicked;tray.BalloonTipClosed-=OnNoticeClosed;tray.Visible=false;tray.Dispose();}catch{}
    try{if(trayVisual!=null)trayVisual.Dispose();}catch{}
    bool ipcClean=true;
    try{if(server!=null)server.Dispose();}catch{ipcClean=false;}
@@ -1735,6 +1866,8 @@ void RefreshTrayMenu(){
     RdcOwnerTrayQuotaPreference.Enabled(RdcOwnerTrayQuotaPreference.CurrentPath),
     RdcOwnerTrayAutoUpdatePreference.Enabled(RdcOwnerTrayAutoUpdatePreference.CurrentPath),
     RdcOwnerAutoConnectPreference.Enabled(RdcOwnerAutoConnectPreference.CurrentPath),RecoveryPending);
+    trayMenu.RefreshNotifications(trialRoot==null&&RdcOwnerNoticePreference.Enabled(RdcOwnerNoticePreference.CurrentPath),
+     trialRoot==null&&!disposed&&!exitRequested&&!WindowsEnding);
     if(suspendedNow){
      trayMenu.ReconnectItem.Enabled=false;trayMenu.SwitchItem.Enabled=false;
      if(!running&&!RecoveryPending)trayMenu.StartStopItem.Enabled=false;
@@ -1816,6 +1949,21 @@ void RefreshTrayMenu(){
       "RDC Relay",MessageBoxButtons.OK,MessageBoxIcon.Warning);
     }
     RefreshTrayMenu();
+   }
+   return;
+  }
+  if(command=="NOTIFICATIONS_ON"||command=="NOTIFICATIONS_OFF"){
+   lock(gate){
+    if(disposed||exitRequested||WindowsEnding||trialRoot!=null){RefreshTrayMenu();return;}
+    try{
+     if(command=="NOTIFICATIONS_OFF")DisarmNotice();
+     RdcOwnerNoticePreference.Set(RdcOwnerNoticePreference.CurrentPath,command=="NOTIFICATIONS_ON");
+     Append("host","background notification preference changed by tray");
+    }catch{
+     MessageBox.Show(RdcUiLanguage.Text(RdcUiLanguage.LoadResources(sourceRoot,RdcUiLanguage.Current),
+      "tray.notice.notificationsSaveFailed","Не удалось сохранить настройку уведомлений."),
+      "RDC Relay",MessageBoxButtons.OK,MessageBoxIcon.Warning);
+    }finally{RefreshTrayMenu();}
    }
    return;
   }
@@ -1903,10 +2051,75 @@ void RefreshTrayMenu(){
    }finally{RefreshTrayMenu();}
   }
  }
+ // Only owned terminal evidence; no parsing of captions, raw logs or sleep events.
+ bool NoticeContextAllowed(){
+  return managedMode&&!observedMode&&trialRoot==null&&!disposed&&!exitRequested&&!WindowsEnding&&
+   accountLogoutProcess==null&&!accountSwitchFaultLatched&&!autoStartPending;
+ }
+ RdcOwnerNoticeKind CurrentNoticeKind(){
+  if(!NoticeContextAllowed()||(managedProcess!=null&&managedProcess.StopRequested))return RdcOwnerNoticeKind.None;
+  if(IsTerminalManagedAuth(managedAuthFailure))return RdcOwnerNoticeKind.AuthorizationRequired;
+  if(managedRecoveryIntent&&managedRecovery!=null&&managedRecovery.Exhausted&&!RecoveryPending&&
+     managedLogSessions==null&&managedLogPump==null){
+   int exitCode;
+   try{
+    // A missing replacement can follow an already-admitted R08 launch refusal.
+    if(managedProcess==null||managedProcess.TryGetCompletedExitCode(out exitCode))
+     return RdcOwnerNoticeKind.RecoveryRequired;
+   }catch{} // Unknown Job completion is not terminal evidence.
+  }
+  return RdcOwnerNoticeKind.None;
+ }
+ RdcOwnerNoticeKind ObserveManagedNotice(bool presentationAllowed){
+  RdcOwnerNoticeKind current=CurrentNoticeKind();
+  if(current==RdcOwnerNoticeKind.None){DisarmNotice();return current;}
+  return NoticePolicy.Observe(current==RdcOwnerNoticeKind.AuthorizationRequired,
+   current==RdcOwnerNoticeKind.RecoveryRequired,true,presentationAllowed);
+ }
+ static string NoticeBody(RdcOwnerNoticeKind kind,IDictionary<string,string> labels){
+  if(kind==RdcOwnerNoticeKind.AuthorizationRequired)
+   return RdcUiLanguage.Text(labels,"tray.notice.authorizationRequired","Требуется повторная авторизация. Откройте RDC Relay.");
+  if(kind==RdcOwnerNoticeKind.RecoveryRequired)
+   return RdcUiLanguage.Text(labels,"tray.notice.recoveryRequired","Автовосстановление остановлено. Откройте RDC Relay для переподключения.");
+  return "";
+ }
+ void AdvanceManagedNotice(){
+  // Existing UI pulse, never another timer or Remote command. A disabled or
+  // unavailable presentation consumes the incident instead of creating backlog.
+  try{
+   bool allowed=NoticeContextAllowed()&&!PowerSuspended()&&tray!=null&&tray.Visible;
+   if(!allowed)DisarmNotice();
+   RdcOwnerNoticeKind kind=ObserveManagedNotice(allowed);
+   if(kind==RdcOwnerNoticeKind.None)return;
+   if(!RdcOwnerNoticePreference.Enabled(RdcOwnerNoticePreference.CurrentPath)){DisarmNotice();return;}
+   var labels=RdcUiLanguage.LoadResources(sourceRoot,RdcUiLanguage.Current);
+   string body=NoticeBody(kind,labels);
+   if(String.IsNullOrEmpty(body))return;
+   NoticeActivation.Arm(kind,RecoveryNow());
+   tray.ShowBalloonTip(3000,"RDC Relay",body,ToolTipIcon.Warning);
+   Append("host","background notification requested: "+kind.ToString());
+  }catch{DisarmNotice();} // Shell failure is not Remote failure.
+ }
+ bool ConsumeNoticeClick(long now,bool enabled,bool allowed){
+  return noticeActivation!=null&&noticeActivation.TryTake(CurrentNoticeKind(),now,enabled,allowed);
+ }
+ void OnNoticeClicked(object sender,EventArgs args){
+  lock(gate){
+   try{
+    if(noticeActivation==null)return;
+    bool allowed=NoticeContextAllowed()&&!PowerSuspended();
+    bool enabled=allowed&&RdcOwnerNoticePreference.Enabled(RdcOwnerNoticePreference.CurrentPath);
+    if(ConsumeNoticeClick(RecoveryNow(),enabled,allowed))
+     OpenGui();
+   }catch{DisarmNotice();}
+  }
+ }
+ void OnNoticeClosed(object sender,EventArgs args){lock(gate){DisarmNotice();}}
  void NotifyGuiOpenIssue(string code,string message){
   DateTime now=DateTime.UtcNow;
   if((now-lastGuiNoticeUtc).TotalSeconds<8)return;
   lastGuiNoticeUtc=now;
+  DisarmNotice(); // Explicit feedback may replace the actionable balloon.
   Append("gui",code);
   try{
    tray.BalloonTipTitle="RDC Relay";
@@ -2351,6 +2564,7 @@ void RefreshTrayMenu(){
    ApplyPendingPowerBoundary();
    managedPowerStream=PowerFence.AttachVerifiedNewStream(permit);
    if(managedPowerStream==null)managedPowerStream=PowerFence.AttachUnverifiedStream();
+   if(!managedRecoveryLaunch)EndNoticeIncident();
    managedAuthFailure="";managedSessionRenewedUtc=DateTime.MinValue;
    managedRecoveryIntent=true;managedRecoveryExitEligible=false;managedRecoveryAuthPending=false;managedRecoveryBlocked=false;managedRecoveryFinalUncertain=false;
    managedLogPump=new RdcOwnerLogPump(child.ReadCaptured,sink);
@@ -2576,6 +2790,7 @@ void RefreshTrayMenu(){
   CancelManagedRecovery();
   if(!managedProcess.StopOwnedOnly(10000))
    throw new InvalidOperationException("RC1_OWNED_REMOTE_SURVIVORS");
+  EndNoticeIncident();
   autoStartPending=false;managedAuthFailure="";managedSessionRenewedUtc=DateTime.MinValue;
   managedAccount="";managedDeviceName="";managedDeviceId="";managedBornUtcTicks=0;
   managedBannerArt.Clear();managedBannerScanned=0;
@@ -2979,8 +3194,10 @@ void RefreshTrayMenu(){
   }
   if(managedProcess!=null&&managedProcess.Running){
    if(CrashRecovery.ObserveReady(now,managedState=="Ready"&&
-      !ManagedReadyEvidenceExpired(DateTime.UtcNow,managedReadyEvidenceUtc)))
+      !ManagedReadyEvidenceExpired(DateTime.UtcNow,managedReadyEvidenceUtc))){
+    EndNoticeIncident();
     Append("remote","automatic recovery incident cleared after sustained Ready");
+   }
    return; // all live Remote activity including native authorization
   }
   CrashRecovery.ObserveReady(now,false);
@@ -3499,6 +3716,8 @@ void RefreshTrayMenu(){
    if(endSessionWindow!=null){endSessionWindow.Dispose();endSessionWindow=null;}
    pulse.Stop();pulse.Dispose();
    trayFrameTimer.Stop();trayFrameTimer.Dispose();
+   DisarmNotice();
+   tray.BalloonTipClicked-=OnNoticeClicked;tray.BalloonTipClosed-=OnNoticeClosed;
    tray.Visible=false;tray.Dispose();
    if(trayVisual!=null){trayVisual.Dispose();trayVisual=null;}
    if(reopenSignal!=null)reopenSignal.Dispose();

@@ -52,8 +52,12 @@ Put $r 'nextTrayQuotaCheckUtc' ([DateTime]::UtcNow.AddSeconds(15))
 $recovery=New-Object RdcOwnerCrashRecovery;[void]$recovery.Schedule(0);[void]$recovery.Take(5);[void]$recovery.ObserveReady(6,$true)
 Put $r 'managedRecovery' $recovery
 Feed $r 'Desktop Commander Remote is con'
+$notice=New-Object RdcOwnerNoticeActivation
+$notice.Arm([RdcOwnerNoticeKind]::AuthorizationRequired,100)
+Put $r 'noticeActivation' $notice
 Boundary $r $true;Boundary $r $false
 Check ($r.ObservedPowerBoundary -eq 4) 'coalesced suspend and wake retained'
+Check (!$notice.TryTake([RdcOwnerNoticeKind]::AuthorizationRequired,101,$true,$true)) 'coalesced power transition invalidates prior notification click'
 $deadline=[long](Get $r 'powerResumeNotBefore')
 Check ((Invoke-Private $r 'PowerAutomaticLaunchDeferred' @([long]($deadline-1))) -and !(Invoke-Private $r 'PowerAutomaticLaunchDeferred' @($deadline))) 'automatic launches wait for monotonic wake grace'
 $epoch=[long](Invoke-Private $r 'RequirePowerActionEpoch' @())
