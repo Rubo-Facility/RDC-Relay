@@ -27,10 +27,10 @@ try{
  $zipHash=(Get-FileHash -LiteralPath $portable -Algorithm SHA256).Hash
  $rx="@\{Name='(Test-[A-Za-z0-9_-]+\.ps1)';Marker='([A-Z0-9_]+)';Group='([A-Za-z]+)';Timeout=\d+(?:;Arguments='([A-Za-z]+)')?\}"
  $rows=@([regex]::Matches([IO.File]::ReadAllText($runner),$rx))
- Check ($rows.Count -eq 64) 'explicit 64 suite plan'
+ Check ($rows.Count -eq 65) 'explicit 65 suite plan'
  $names=@($rows|ForEach-Object{$_.Groups[1].Value})
  $artifactNames=@('Test-V16PublicArtifactIntegrity.ps1','Test-V16QualificationPackage.ps1','Test-V16FullHostUpdate.ps1','Test-V16ReviewR2006.ps1','Test-V16AppIconV04.ps1')
- Check (($names[59..63] -join '|') -ceq ($artifactNames -join '|')) 'five mandatory artifact checks in reviewed order'
+ Check (($names[60..64] -join '|') -ceq ($artifactNames -join '|')) 'five mandatory artifact checks in reviewed order'
  function Literal([string]$s){"'"+$s.Replace("'","''")+"'"}
  $nl=[Environment]::NewLine
  foreach($row in $rows){
@@ -76,14 +76,14 @@ try{
  try{Check (Blocked (RunRelease $head) 'RELEASE_ARTIFACT_INPUT_REFUSED') 'missing portable denied'}finally{[IO.File]::WriteAllText($portable,'inert fixture, not executable')}
  $run=RunRelease $head
  $r=$run.Report
- Check ($run.Code -eq 2 -and $r.AutomaticOverall -ceq 'PASS' -and $r.Overall -ceq 'NOT CHECKED' -and !$r.ReleaseQualified -and $r.Passed -eq 64 -and !$r.Failed -and !$r.NotChecked) 'all synthetic automatic suites passed but release not qualified'
+ Check ($run.Code -eq 2 -and $r.AutomaticOverall -ceq 'PASS' -and $r.Overall -ceq 'NOT CHECKED' -and !$r.ReleaseQualified -and $r.Passed -eq 65 -and !$r.Failed -and !$r.NotChecked) 'all synthetic automatic suites passed but release not qualified'
  Check (($r.Suites.Suite -join '|') -ceq ($names -join '|') -and @($r.Suites|Where-Object Group -eq 'Artifact').Count -eq 5) 'exact order and artifact group'
  Check ($r.ArtifactIdentity.ExpectedSourceHead -ceq $head -and $r.ArtifactIdentity.Version -ceq '2.3.4' -and $r.ArtifactIdentity.SetupSha256 -ceq $setupHash -and $r.ArtifactIdentity.PortableSha256 -ceq $zipHash -and !$r.Dirty) 'report binds caller supplied source and artifact identity'
  Check ($r.DeferredReleaseGates.Count -eq 7 -and @($r.DeferredReleaseGates|Where-Object Status -ne 'NOT CHECKED').Count -eq 0) 'manual and OS acceptance remain unchecked'
  [IO.File]::WriteAllText((Join-Path $tests $artifactNames[0]),'param([string]$Package,[string]$Portable,[string]$ExpectedVersion,[string]$ExpectedSetupSha256,[string]$ExpectedPortableSha256); Write-Output ''FAIL synthetic integrity''; exit 1')
  $head=CommitFixture
  $run=RunRelease $head;$r=$run.Report
- Check ($run.Code -eq 1 -and $r.AutomaticOverall -ceq 'FAIL' -and $r.Overall -ceq 'FAIL' -and $r.Passed -eq 59 -and $r.Failed -eq 1 -and $r.NotChecked -eq 4) 'failed integrity gate prevents subsequent artifact checks'
+ Check ($run.Code -eq 1 -and $r.AutomaticOverall -ceq 'FAIL' -and $r.Overall -ceq 'FAIL' -and $r.Passed -eq 60 -and $r.Failed -eq 1 -and $r.NotChecked -eq 4) 'failed integrity gate prevents subsequent artifact checks'
  Check (@($r.Suites|Where-Object Reason -eq 'PRIOR_REQUIRED_GATE_NOT_PASSED').Count -eq 4 -and !$r.ReleaseQualified) 'every blocked artifact explicitly reported'
  $completed=$true
 }finally{

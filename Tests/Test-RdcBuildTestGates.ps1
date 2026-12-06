@@ -35,7 +35,7 @@ try{
  $setupHash=(Get-FileHash -LiteralPath $setup).Hash;$portableHash=(Get-FileHash -LiteralPath $portable).Hash
  $actual=[IO.File]::ReadAllText((Join-Path $repo 'Scripts\Invoke-RdcTests.ps1'))
  $rows=@([regex]::Matches($actual,"@\{Name='(Test-[A-Za-z0-9_-]+\.ps1)';Marker='([A-Z0-9_]+)';Group='([A-Za-z]+)';Timeout=\d+(?:;Arguments='([A-Za-z]+)')?\}"))
- Check ($rows.Count -eq 64) 'fixture uses explicit reviewed suite names'
+ Check ($rows.Count -eq 65) 'fixture uses explicit reviewed suite names'
  $names=@($rows|ForEach-Object{$_.Groups[1].Value})
  [IO.File]::WriteAllText((Join-Path $scripts 'names.json'),($names|ConvertTo-Json))
  $runner=@'
@@ -48,7 +48,7 @@ $id=[guid]::NewGuid().ToString('N')
 [IO.File]::AppendAllText($env:RDC_BUILD_GATE_FIXTURE_INDEX,$id+[Environment]::NewLine)
 $names=Get-Content -LiteralPath (Join-Path $PSScriptRoot 'names.json') -Raw|ConvertFrom-Json
 $release=$Profile -eq 'Release'
-$count=if($release){64}else{59}
+$count=if($release){65}else{60}
 if($release -and ($ExpectedSourceHead -cne $head -or $ExpectedVersion -cne '2.3.4' -or (Get-FileHash -LiteralPath $Portable).Hash -cne $ExpectedPortableSha256 -or (Get-FileHash -LiteralPath (Join-Path $Package 'RDC.Relay.Setup.v2.3.4.exe')).Hash -cne $ExpectedSetupSha256)){throw 'FIXTURE_ARGUMENTS'}
 $report=[ordered]@{
  Schema=3;RunId=$id;Profile=$Profile;Head=$head;Dirty=$false;RetentionProtected=[bool]$PreserveEvidence
@@ -97,9 +97,9 @@ exit $code
  function FullGate{Invoke-RdcBuildTestGate -Repo $fixture -Identity $identity -Profile Full}
  function ReleaseGate{Invoke-RdcBuildTestGate -Repo $fixture -Identity $identity -Profile Release -Package $package -Portable $portable -Version '2.3.4' -SetupSha256 $setupHash -PortableSha256 $portableHash}
  $full=FullGate
- Check ($full.Overall -ceq 'PASS' -and $full.Suites -eq 59 -and $full.RunnerExitCode -eq 0 -and $full.ReportSha256 -match '^[A-F0-9]{64}$') 'prebuild Full accepted'
+ Check ($full.Overall -ceq 'PASS' -and $full.Suites -eq 60 -and $full.RunnerExitCode -eq 0 -and $full.ReportSha256 -match '^[A-F0-9]{64}$') 'prebuild Full accepted'
  $rel=ReleaseGate
- Check ($rel.Overall -ceq 'NOT CHECKED' -and $rel.AutomaticOverall -ceq 'PASS' -and $rel.Suites -eq 64 -and $rel.RunnerExitCode -eq 2) 'postbuild automatic PASS does not imply publication'
+ Check ($rel.Overall -ceq 'NOT CHECKED' -and $rel.AutomaticOverall -ceq 'PASS' -and $rel.Suites -eq 65 -and $rel.RunnerExitCode -eq 2) 'postbuild automatic PASS does not imply publication'
  foreach($case in @(
   @('malformed','RDC_BUILD_GATE_REPORT_INVALID'),@('failed','RDC_BUILD_GATE_NOT_PASSED'),
   @('incomplete','RDC_BUILD_GATE_NOT_PASSED'),@('duplicate','RDC_BUILD_GATE_SUITE_INVALID'),

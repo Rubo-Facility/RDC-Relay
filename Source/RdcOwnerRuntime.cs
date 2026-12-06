@@ -3838,6 +3838,199 @@ public static class RdcOwnerActivate {
  }
 }
 
+// NEXT-R07 candidate: render the approved SVG geometry without a runtime SVG parser.
+// Not selected by RdcOwnerTrayVisual until differential/owner acceptance.
+public static class RdcOwnerTrayProcedural {
+ static readonly Color Orange=Color.FromArgb(0xD9,0x65,0x28);
+ static readonly Color Gray=Color.FromArgb(0x81,0x81,0x81);
+ static readonly Color Green=Color.FromArgb(0x3A,0xAE,0x70);
+ static readonly Color Purple=Color.FromArgb(0x7B,0x5F,0xA2);
+ static readonly Color Red=Color.FromArgb(0xDC,0x55,0x55);
+ // Quantized opacity sampled from the 36 approved working-frame PNGs.
+ static readonly int[] WorkAlpha={255,255,252,248,241,233,223,211,198,185,172,159,
+  147,137,129,123,118,116,115,116,118,123,129,137,147,159,172,185,198,211,223,233,241,248,252,255};
+ public static bool SupportsSize(int size){
+  return size==16||size==20||size==24||size==32||size==40||size==48||size==64;
+ }
+ static int Blend(int a,int b,int percent){
+  return (int)Math.Round((a*(100-percent)+b*percent)/100.0,MidpointRounding.AwayFromZero);
+ }
+ static Color Mix(Color a,Color b,int percent){
+  return Color.FromArgb(Blend(a.R,b.R,percent),Blend(a.G,b.G,percent),Blend(a.B,b.B,percent));
+ }
+ static void Colors(string frame,out Color top,out Color bottom){
+  top=Orange;bottom=Green;
+  switch(frame){
+   case "disconnected":top=Gray;bottom=Gray;return;
+   case "connection-error":top=Red;bottom=Red;return;
+   case "ready":case "connecting-a":return;
+   case "connecting-b":top=Green;bottom=Orange;return;
+   case "authorization-a":bottom=Gray;return;
+   case "authorization-b":top=Gray;bottom=Orange;return;
+   case "working-static":bottom=Purple;return;
+  }
+  if(frame!=null && frame.StartsWith("working-",StringComparison.Ordinal) && frame.Length==10){
+   int index;
+   if(Int32.TryParse(frame.Substring(8),out index)&&index>=1&&index<=35&&
+      frame=="working-"+index.ToString("D2",System.Globalization.CultureInfo.InvariantCulture)){
+    bottom=Color.FromArgb(WorkAlpha[index],Purple);return;
+   }
+  }
+  foreach(string prefix in new[]{"connecting-mix-","authorization-mix-"}){
+   if(frame!=null&&frame.StartsWith(prefix,StringComparison.Ordinal)){
+    int percent;
+    if(Int32.TryParse(frame.Substring(prefix.Length),out percent)&&
+       (percent==25||percent==50||percent==75)&&
+       frame==prefix+percent.ToString(System.Globalization.CultureInfo.InvariantCulture)){
+     Color other=prefix=="connecting-mix-"?Green:Gray;
+     top=Mix(Orange,other,percent);bottom=Mix(other,Orange,percent);return;
+    }
+   }
+  }
+  throw new ArgumentException("R07_TRAY_FRAME_UNSUPPORTED","frame");
+ }
+ // Circular SVG arcs in the original 32x32 coordinate space. The three
+ // approved tip variants intentionally preserve small-size diagonal gaps.
+ static GraphicsPath Geometry(int size){
+  var path=new GraphicsPath();
+  try{
+   float ox=size==16?26.12132034f:size==20?26.54558441f:26.82842712f;
+   float oy=size==16?9.63603897f:size==20?10.06030304f:10.34314575f;
+   float ix=size==16?21.87867966f:size==20?22.30294373f:22.58578644f;
+   float iy=size==16?13.87867966f:size==20?14.30294373f:14.58578644f;
+   path.StartFigure();
+   path.AddLine(3.75735931f,20.24264069f,3.75735931f,13.41421356f);
+   path.AddArc(3.75735931f,9.41421356f,8,8,180,45);
+   path.AddLine(4.92893219f,10.58578644f,9.34314575f,6.17157288f);
+   path.AddArc(8.17157288f,5,8,8,225,45);
+   path.AddLine(12.17157288f,5,19.82842712f,5);
+   path.AddArc(15.82842712f,5,8,8,270,45);
+   path.AddLine(22.65685425f,6.17157288f,ox,oy);
+   path.AddLine(ox,oy,ix,iy);
+   path.AddLine(ix,iy,19.19038059f,11.19038059f);
+   path.AddArc(18.08076118f,11,1.3f,1.3f,315,-45);
+   path.AddLine(18.73076118f,11,13.26923882f,11);
+   path.AddArc(12.61923882f,11,1.3f,1.3f,270,-45);
+   path.CloseFigure();
+   return path;
+  }catch{path.Dispose();throw;}
+ }
+ // Fourfold bounded supersampling then premultiplied area averaging. Avoid
+ // straight-alpha interpolation (colored fringes) and bitmap scaling by shell.
+ const int Samples=4;
+ static Bitmap Downsample(Bitmap high,int size){
+  int width=size*Samples;
+  var result=new Bitmap(size,size,System.Drawing.Imaging.PixelFormat.Format32bppPArgb);
+  try{
+   var src=high.LockBits(new Rectangle(0,0,width,width),System.Drawing.Imaging.ImageLockMode.ReadOnly,
+    System.Drawing.Imaging.PixelFormat.Format32bppPArgb);
+   try{
+    var dst=result.LockBits(new Rectangle(0,0,size,size),System.Drawing.Imaging.ImageLockMode.WriteOnly,
+     System.Drawing.Imaging.PixelFormat.Format32bppPArgb);
+    try{
+     byte[] rows=new byte[width*4*Samples],row=new byte[size*4];
+     int area=Samples*Samples;
+     for(int y=0;y<size;y++){
+      for(int sy=0;sy<Samples;sy++)
+       System.Runtime.InteropServices.Marshal.Copy(IntPtr.Add(src.Scan0,(y*Samples+sy)*src.Stride),
+        rows,sy*width*4,width*4);
+      for(int x=0;x<size;x++)for(int c=0;c<4;c++){
+       int sum=0;
+       for(int sy=0;sy<Samples;sy++)for(int sx=0;sx<Samples;sx++)
+        sum+=rows[(sy*width+x*Samples+sx)*4+c];
+       row[x*4+c]=(byte)((sum+area/2)/area);
+      }
+      System.Runtime.InteropServices.Marshal.Copy(row,0,IntPtr.Add(dst.Scan0,y*dst.Stride),row.Length);
+     }
+    }finally{result.UnlockBits(dst);}
+   }finally{high.UnlockBits(src);}
+   return result;
+  }catch{result.Dispose();throw;}
+ }
+ // Caller owns the Bitmap. Only the finite approved size/frame space is
+ // accepted; unknown DPI sizes must stay on the old loader pending policy.
+ public static Bitmap Render(int size,string frame){
+  if(!SupportsSize(size))throw new ArgumentOutOfRangeException("size");
+  Color top,bottom;Colors(frame,out top,out bottom);
+  int width=size*Samples;
+  using(var bitmap=new Bitmap(width,width,System.Drawing.Imaging.PixelFormat.Format32bppPArgb)){
+   float s=1.17f*width/32f;
+   float center=width/2f;
+   using(var g=Graphics.FromImage(bitmap))
+   using(var upper=Geometry(size))
+   using(var lower=(GraphicsPath)upper.Clone())
+   using(var u=new Matrix(s,0,0,s,center-16.6f*s,center-15.4f*s))
+   using(var l=new Matrix(-s,0,0,-s,center+16.6f*s,center+15.4f*s))
+   using(var a=new SolidBrush(top))
+   using(var b=new SolidBrush(bottom)){
+    upper.Transform(u);lower.Transform(l);
+    g.Clear(Color.Transparent);
+    g.SmoothingMode=SmoothingMode.AntiAlias;
+    g.PixelOffsetMode=PixelOffsetMode.Half;
+    g.FillPath(a,upper);g.FillPath(b,lower);
+   }
+   return Downsample(bitmap,size);
+  }
+ }
+
+}
+
+// One finite, fully precomputed cache for one supported tray metric. Icons
+// are borrowed by consumers; the owner must replace any displayed Icon
+// before disposing this cache. No bitmap, PNG encoding, or HICON allocation
+// on Get(). Until visual acceptance this is an isolated R07 candidate.
+public sealed class RdcOwnerTrayProceduralCache : IDisposable {
+ [System.Runtime.InteropServices.DllImport("user32.dll",SetLastError=true)]
+ [return: System.Runtime.InteropServices.MarshalAs(System.Runtime.InteropServices.UnmanagedType.Bool)]
+ static extern bool DestroyIcon(IntPtr handle);
+ sealed class Entry : IDisposable {
+  public readonly Icon Icon;
+  public Entry(int size,string frame){
+   using(var bitmap=RdcOwnerTrayProcedural.Render(size,frame)){
+    IntPtr original=bitmap.GetHicon();
+    if(original==IntPtr.Zero)throw new InvalidOperationException("R07_TRAY_HICON_CREATION");
+    Icon owned=null;
+    try{
+     // FromHandle borrows; the independent clone owns its native icon.
+     using(var borrowed=Icon.FromHandle(original))owned=(Icon)borrowed.Clone();
+     if(owned.Handle==original)throw new InvalidOperationException("R07_TRAY_HICON_CLONE");
+     Icon=owned;
+    }catch{if(owned!=null)owned.Dispose();throw;}
+    finally{DestroyIcon(original);}
+   }
+  }
+  public void Dispose(){Icon.Dispose();}
+ }
+ readonly Dictionary<string,Entry> frames=new Dictionary<string,Entry>(StringComparer.Ordinal);
+ bool disposed;
+ public int Size {get;private set;}
+ public int Count {get{return frames.Count;}}
+ public RdcOwnerTrayProceduralCache(int size){
+  if(!RdcOwnerTrayProcedural.SupportsSize(size))throw new ArgumentOutOfRangeException("size");
+  Size=size;
+  try{
+   foreach(string frame in RdcOwnerTrayVisual.ApprovedFrameNames()){
+    var entry=new Entry(size,frame);
+    try{frames.Add(frame,entry);}catch{entry.Dispose();throw;}
+   }
+  }catch{Dispose();throw;}
+ }
+ public Icon Get(string frame){
+  if(disposed)throw new ObjectDisposedException("RdcOwnerTrayProceduralCache");
+  Entry entry;
+  if(frame==null||!frames.TryGetValue(frame,out entry))
+   throw new ArgumentException("R07_TRAY_FRAME_UNSUPPORTED","frame");
+  return entry.Icon;
+ }
+ public void Dispose(){
+  if(disposed)return;
+  disposed=true;
+  foreach(Entry entry in frames.Values)try{entry.Dispose();}catch{}
+  frames.Clear();
+ }
+}
+
+
 // Pure visual-only phase gate: an animated frame family always finishes its
 // current complete cycle before another visual state is shown. The latest
 // authoritative Host snapshot, tooltip, IPC and Remote control are immediate.
@@ -3920,6 +4113,7 @@ public sealed class RdcOwnerTrayVisual : IDisposable {
  const int WorkPulseMs=1800, SwapMs=800;
  // Exact owner-approved tray 04-final manifest order, including 36 pulse frames.
  static readonly string[] keys=BuildKeys();
+ internal static string[] ApprovedFrameNames(){return (string[])keys.Clone();}
  static string[] BuildKeys(){
   var names=new List<string>{
    "disconnected","connecting-a","connecting-b",

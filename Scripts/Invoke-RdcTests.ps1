@@ -42,7 +42,8 @@ $fastPlan=@(
     @{Name='Test-V162PowerEvidence.ps1';Marker='RDC_POWER_EVIDENCE';Group='Fast';Timeout=30},
     @{Name='Test-V162PowerProvenance.ps1';Marker='RDC_POWER_PROVENANCE';Group='Fast';Timeout=30},
     @{Name='Test-V162PowerHostIntegration.ps1';Marker='RDC_POWER_HOST_INTEGRATION';Group='Fast';Timeout=30},
-    @{Name='Test-V162NoticePolicy.ps1';Marker='RDC_NOTICE_POLICY';Group='Fast';Timeout=30}
+    @{Name='Test-V162NoticePolicy.ps1';Marker='RDC_NOTICE_POLICY';Group='Fast';Timeout=30},
+    @{Name='Test-V162TrayProcedural.ps1';Marker='RDC_TRAY_PROCEDURAL';Group='Fast';Timeout=30}
 )
 $fullPlan=@($fastPlan)+@(
     @{Name='Test-V16ReadyLossFailClosed.ps1';Marker='RC1_READY_LOSS_FAIL_CLOSED';Group='Core';Timeout=30},
