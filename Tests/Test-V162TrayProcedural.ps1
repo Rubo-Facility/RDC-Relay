@@ -163,4 +163,120 @@ try{
   Check $true "existing phase mapping resolves to cached frames: $state"
  }
 }finally{$cache.Dispose()}
+# Production DPI selection and cache switch contract. No visible tray icon.
+Check ([RdcOwnerTrayDpi]::SelectSize(24,16,20) -eq 24) 'confirmed notification metric wins over system metric'
+Check ([RdcOwnerTrayDpi]::SelectSize(0,24,16) -eq 24) 'transient missing notification rectangle retains confirmed size'
+Check ([RdcOwnerTrayDpi]::SelectSize(0,0,20) -eq 20) 'before shell confirmation use system metric'
+Check ([RdcOwnerTrayDpi]::SelectSize(129,0,0) -eq 16) 'invalid metrics use bounded default'
+Check ([RdcOwnerTrayDpi]::SelectSize(28,16,20) -eq 28) 'valid but unapproved geometry size is retained for legacy fallback'
+# Real finite sets with injected factory/sink faults. Test ordering and
+# no retry storm using object lifetime, not a private process or shell.
+$script:created=New-Object 'System.Collections.Generic.List[RdcOwnerTrayProceduralCache]'
+$script:procAttempts=0;$script:legacyAttempts=0;$script:assignAttempts=0
+$script:failProc=$false;$script:failLegacy=$false;$script:failAssign=0
+$script:shown=$null;$script:mustBeAlive=$null;$script:aliveAtAssign=$false
+$procFactory=[Func[int,IRdcOwnerTrayIconSet]]{
+ param($size)
+ $script:procAttempts++
+ if($script:failProc){throw 'injected procedural allocation'}
+ $set=New-Object RdcOwnerTrayProceduralCache($size)
+ $script:created.Add($set)
+ return $set
+}
+$legacyFactory=[Func[int,IRdcOwnerTrayIconSet]]{
+ param($size)
+ $script:legacyAttempts++
+ if($script:failLegacy){throw 'injected legacy allocation'}
+ $set=New-Object RdcOwnerTrayProceduralCache($size)
+ $script:created.Add($set)
+ return $set
+}
+$sink=[Action[Drawing.Icon]]{
+ param($icon)
+ $script:assignAttempts++
+ if($script:mustBeAlive){$script:aliveAtAssign=$script:mustBeAlive.Count -eq 49}
+ $script:shown=$icon
+ if($script:failAssign -gt 0){$script:failAssign--;throw 'injected assignment after target changed'}
+}
+$select=New-Object RdcOwnerTrayFrameSelection($procFactory,$legacyFactory,$sink,[Drawing.SystemIcons]::Information)
+try{
+ $select.Present(16,'working-18')
+ $old=$script:created[0];$first=$script:shown
+ Check ($select.ActiveSize -eq 16 -and $select.IsProcedural -and $old.Count -eq 49) 'first supported size selects procedural set'
+ $calls=$script:assignAttempts
+ $select.Present(16,'working-18')
+ Check ($script:assignAttempts -eq $calls -and [Object]::ReferenceEquals($first,$script:shown)) 'same size and frame do not reassign icon'
+ $script:mustBeAlive=$old
+ $select.Present(20,'working-18')
+ Check ($select.ActiveSize -eq 20 -and $script:aliveAtAssign -and $old.Count -eq 0) 'replacement assigned while old cache alive then old retired'
+ Check ([Object]::ReferenceEquals($script:created[1].Get('working-18'),$script:shown)) 'DPI switch presents same exact phase key'
+ $script:mustBeAlive=$null
+ $script:failProc=$true
+ $select.Present(24,'working-18')
+ Check ($select.ActiveSize -eq 24 -and !$select.IsProcedural -and $script:legacyAttempts -eq 1) 'procedural allocation failure selects fallback factory'
+ $script:failLegacy=$true
+ $pc=$script:procAttempts;$lc=$script:legacyAttempts
+ $select.Present(32,'working-17')
+ Check ($select.ActiveSize -eq 24 -and [Object]::ReferenceEquals($script:created[2].Get('working-17'),$script:shown)) 'both allocations fail but prior valid cache continues animation'
+ for($i=0;$i -lt 100;$i++){$select.Present(32,'working-17')}
+ Check ($script:procAttempts -eq $pc+1 -and $script:legacyAttempts -eq $lc+1) 'same failed size does not allocate on every tick'
+ $script:failProc=$false;$script:failLegacy=$false
+ $script:failAssign=1
+ $select.Present(40,'working-17')
+ Check ($select.ActiveSize -eq 40 -and !$select.IsProcedural -and $script:created[3].Count -eq 0) 'assignment failure rolls back then selects fallback and disposes failed candidate'
+ Check ([Object]::ReferenceEquals($script:created[4].Get('working-17'),$script:shown)) 'fallback assignment remains on original phase'
+ $script:failAssign=2
+ $failed=$false
+ try{$select.Present(48,'ready')}catch{$failed=$true}
+ Check ($failed -and $script:created[4].Count -eq 49 -and $script:created[5].Count -eq 49) 'failed assignment and rollback retain both borrowed sets until owner detaches'
+ $pc=$script:procAttempts
+ $failed=$false
+ try{$select.Present(64,'ready')}catch{$failed=$true}
+ Check ($failed -and $script:procAttempts -eq $pc) 'uncertain target blocks further allocation'
+}finally{$script:shown=$null;$select.Dispose();$select.Dispose()}
+Check (@($script:created|Where-Object Count -ne 0).Count -eq 0) 'owner detaches before disposing all retained sets'
+# Startup assignment failure can also recover through the legacy path.
+$script:failAssign=1;$script:failProc=$false;$script:failLegacy=$false
+$select=New-Object RdcOwnerTrayFrameSelection($procFactory,$legacyFactory,$sink,[Drawing.SystemIcons]::Information)
+try{
+ $select.Present(16,'ready')
+ Check ($select.ActiveSize -eq 16 -and !$select.IsProcedural) 'initial assignment failure restores initial icon and uses fallback'
+}finally{$script:shown=$null;$select.Dispose()}
+# Exercise actual RdcOwnerTrayVisual on a private invisible NotifyIcon.
+# Inject only the size observation into the existing Advance route; never
+# make it visible or touch a real notification-area icon.
+$notify=New-Object Windows.Forms.NotifyIcon
+$visual=$null
+try{
+ Check ([RdcOwnerTrayDpi]::TryNotificationSize($notify) -eq 0) 'hidden private NotifyIcon has no confirmed shell metric'
+ $notify.Icon=[Drawing.SystemIcons]::Information
+ $visual=[RdcOwnerTrayVisual]::Load($src,$notify)
+ $snapshot=New-Object 'System.Collections.Generic.Dictionary[string,object]'
+ $snapshot['state']='Ready';$snapshot['toolActivity']='working'
+ $visual.Update($snapshot)
+ $f=[Reflection.BindingFlags]'Instance,NonPublic'
+ $type=$visual.GetType()
+ $route=$type.GetField('frames',$f).GetValue($visual)
+ $phase=$type.GetField('phase',$f).GetValue($visual)
+ $gate=$type.GetField('phaseGate',$f).GetValue($visual)
+ $metric=$type.GetField('desiredSize',$f)
+ $next=$type.GetField('nextMetricQueryMs',$f)
+ $next.SetValue($visual,[long]::MaxValue)
+ $metric.SetValue($visual,[int]16);$visual.Advance()
+ Check ($route.ActiveSize -eq 16 -and $route.IsProcedural -and $notify.Icon.Width -eq 16) 'production Advance uses procedural 16px native Icon'
+ $visual.SetRemainingPercent(73)
+ $tip=$notify.Text
+ $beforePhase=$phase.ElapsedMilliseconds
+ $metric.SetValue($visual,[int]20);$visual.Advance()
+ Check ($route.ActiveSize -eq 20 -and $route.IsProcedural -and $notify.Icon.Width -eq 20) 'production Advance changes actual private icon to 20px'
+ Check ($phase.ElapsedMilliseconds -ge $beforePhase -and $gate.Visible -eq 'working' -and $notify.Text -ceq $tip) 'DPI switch preserves clock, visible state and quota caption'
+ $metric.SetValue($visual,[int]28);$visual.Advance()
+ Check ($route.ActiveSize -eq 28 -and !$route.IsProcedural -and $notify.Icon.Handle -ne [IntPtr]::Zero) 'unapproved 28px uses actual attested legacy icon set'
+ $metric.SetValue($visual,[int]24);$visual.Advance()
+ Check ($route.ActiveSize -eq 24 -and $route.IsProcedural -and $notify.Icon.Width -eq 24) 'return from legacy selects procedural size without changing semantics'
+ Check (!$notify.Visible -and $notify.Text -ceq $tip) 'private fixture remains invisible and caption unchanged'
+}finally{
+ $notify.Visible=$false;$notify.Dispose()
+ if($visual){$visual.Dispose()}
+}
 "RDC_TRAY_PROCEDURAL_PASS=$n FAIL=0"

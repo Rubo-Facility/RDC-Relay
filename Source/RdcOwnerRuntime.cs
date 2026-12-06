@@ -1496,6 +1496,7 @@ public sealed class RdcOwnerRuntime : IDisposable {
  // Animation cadence is independent from 250ms Host health/IPC polling.
  readonly System.Windows.Forms.Timer trayFrameTimer=new System.Windows.Forms.Timer();
  RdcOwnerTrayVisual trayVisual;
+ RdcOwnerTrayVisual retainedTrayVisual; // only if fallback assignment cannot be confirmed
  readonly RdcOwnerServer server;
  readonly List<Dictionary<string,object>> events=new List<Dictionary<string,object>>();
  readonly HashSet<string> requestIds=new HashSet<string>(StringComparer.Ordinal);
@@ -1659,10 +1660,7 @@ public sealed class RdcOwnerRuntime : IDisposable {
       trayVisual.Advance();
      }
      catch(Exception problem){
-      Append("host","tray icon render failed: "+problem.GetType().Name);
-      trayFrameTimer.Stop();
-      tray.Icon=SystemIcons.Information;
-      trayVisual.Dispose();trayVisual=null;
+      DisableTrayArtwork("icon",problem);
      }
     }
    };
@@ -1746,10 +1744,7 @@ public sealed class RdcOwnerRuntime : IDisposable {
      if(trayVisual!=null){
       try{trayVisual.Update(remoteSupervisor.Snapshot());}
       catch(Exception problem){
-       Append("host","tray state render failed: "+problem.GetType().Name);
-       trayFrameTimer.Stop();
-       tray.Icon=SystemIcons.Information;
-       trayVisual.Dispose();trayVisual=null;
+       DisableTrayArtwork("state",problem);
       }
      }
     }
@@ -1772,6 +1767,7 @@ public sealed class RdcOwnerRuntime : IDisposable {
    try{if(hostReadySignal!=null)hostReadySignal.Dispose();}catch{}
    try{DisarmNotice();tray.BalloonTipClicked-=OnNoticeClicked;tray.BalloonTipClosed-=OnNoticeClosed;tray.Visible=false;tray.Dispose();}catch{}
    try{if(trayVisual!=null)trayVisual.Dispose();}catch{}
+   try{if(retainedTrayVisual!=null)retainedTrayVisual.Dispose();}catch{}
    bool ipcClean=true;
    try{if(server!=null)server.Dispose();}catch{ipcClean=false;}
    bool ownTicketClean=true;
@@ -1840,6 +1836,22 @@ public sealed class RdcOwnerRuntime : IDisposable {
   events.Add(new Dictionary<string,object>{{"sequence",sequence},{"source",src},{"text",message}});
   remoteSupervisor.NoteHostEvent(src+": "+message);
   if(events.Count>128)events.RemoveAt(0);
+ }
+ void DisableTrayArtwork(string operation,Exception problem){
+  Append("host","tray "+operation+" render failed: "+problem.GetType().Name);
+  trayFrameTimer.Stop();
+  RdcOwnerTrayVisual old=trayVisual;
+  trayVisual=null;
+  try{tray.Icon=SystemIcons.Information;}
+  catch(Exception error){
+   // NotifyIcon setter can change the borrowed Icon before throwing.
+   // Keep at most the old/candidate sets alive until tray disposal; stop
+   // future updates so the failure cannot create more allocations.
+   retainedTrayVisual=old;
+   Append("host","tray fallback assignment failed: "+error.GetType().Name);
+   return;
+  }
+  if(old!=null)old.Dispose();
  }
    // Asset-fallback tray uses the same brand | quota | status format.
   // Its locale and cached quota survive tray menu reopen without a version.
@@ -3720,6 +3732,7 @@ void RefreshTrayMenu(){
    tray.BalloonTipClicked-=OnNoticeClicked;tray.BalloonTipClosed-=OnNoticeClosed;
    tray.Visible=false;tray.Dispose();
    if(trayVisual!=null){trayVisual.Dispose();trayVisual=null;}
+   if(retainedTrayVisual!=null){retainedTrayVisual.Dispose();retainedTrayVisual=null;}
    if(reopenSignal!=null)reopenSignal.Dispose();
    if(idleUpgradeSignal!=null)idleUpgradeSignal.Dispose();
    if(guiReadySignal!=null)guiReadySignal.Dispose();
@@ -3839,7 +3852,7 @@ public static class RdcOwnerActivate {
 }
 
 // NEXT-R07 candidate: render the approved SVG geometry without a runtime SVG parser.
-// Not selected by RdcOwnerTrayVisual until differential/owner acceptance.
+// Selected in the isolated R07 feature candidate; release awaits owner acceptance.
 public static class RdcOwnerTrayProcedural {
  static readonly Color Orange=Color.FromArgb(0xD9,0x65,0x28);
  static readonly Color Gray=Color.FromArgb(0x81,0x81,0x81);
@@ -3978,8 +3991,8 @@ public static class RdcOwnerTrayProcedural {
 // One finite, fully precomputed cache for one supported tray metric. Icons
 // are borrowed by consumers; the owner must replace any displayed Icon
 // before disposing this cache. No bitmap, PNG encoding, or HICON allocation
-// on Get(). Until visual acceptance this is an isolated R07 candidate.
-public sealed class RdcOwnerTrayProceduralCache : IDisposable {
+// on Get(). Production candidate keeps the attested legacy fallback.
+public sealed class RdcOwnerTrayProceduralCache : IRdcOwnerTrayIconSet {
  [System.Runtime.InteropServices.DllImport("user32.dll",SetLastError=true)]
  [return: System.Runtime.InteropServices.MarshalAs(System.Runtime.InteropServices.UnmanagedType.Bool)]
  static extern bool DestroyIcon(IntPtr handle);
@@ -4031,6 +4044,178 @@ public sealed class RdcOwnerTrayProceduralCache : IDisposable {
 }
 
 
+// Read-only DPI discovery for our existing Framework NotifyIcon. The
+// non-public identity adapter is optional: never synthesize an ID, enumerate
+// foreign shell windows, or create another icon. Native calls are bounded by
+// the existing five-second presentation poll.
+public static class RdcOwnerTrayDpi {
+ [System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Sequential)]
+ struct Identifier {public uint cbSize;public IntPtr hWnd;public uint uID;public Guid guidItem;}
+ [System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Sequential)]
+ struct Rect {public int Left,Top,Right,Bottom;}
+ [System.Runtime.InteropServices.DllImport("shell32.dll")]
+ static extern int Shell_NotifyIconGetRect(ref Identifier id,out Rect rect);
+ [System.Runtime.InteropServices.DllImport("user32.dll")]
+ static extern uint GetWindowThreadProcessId(IntPtr hwnd,out uint pid);
+ [System.Runtime.InteropServices.DllImport("kernel32.dll")]
+ static extern uint GetCurrentProcessId();
+ [System.Runtime.InteropServices.DllImport("user32.dll")]
+ static extern IntPtr MonitorFromRect(ref Rect rect,uint flags);
+ [System.Runtime.InteropServices.DllImport("shcore.dll")]
+ static extern int GetScaleFactorForMonitor(IntPtr monitor,out int scale);
+ [System.Runtime.InteropServices.DllImport("user32.dll")]
+ static extern int GetSystemMetricsForDpi(int index,uint dpi);
+ static readonly System.Reflection.BindingFlags Fields=
+  System.Reflection.BindingFlags.Instance|System.Reflection.BindingFlags.NonPublic;
+ public static bool ValidSize(int size){return size>=8&&size<=128;}
+ public static int SystemSize(){
+  Size s=SystemInformation.SmallIconSize;
+  return s.Width==s.Height&&ValidSize(s.Width)?s.Width:16;
+ }
+ // Zero is deliberately "not confirmed", including a hidden/overflow icon
+ // for which Explorer does not currently return a usable rectangle.
+ public static int TryNotificationSize(NotifyIcon tray){
+  if(tray==null||!tray.Visible)return 0;
+  try{
+   var idField=typeof(NotifyIcon).GetField("id",Fields);
+   var windowField=typeof(NotifyIcon).GetField("window",Fields);
+   if(idField==null||idField.FieldType!=typeof(int)||windowField==null||
+      !typeof(NativeWindow).IsAssignableFrom(windowField.FieldType))return 0;
+   var window=windowField.GetValue(tray) as NativeWindow;
+   if(window==null||window.Handle==IntPtr.Zero)return 0;
+   uint pid;
+   if(GetWindowThreadProcessId(window.Handle,out pid)==0||pid!=GetCurrentProcessId())return 0;
+   int id=(int)idField.GetValue(tray);
+   if(id<=0)return 0;
+   var identifier=new Identifier{cbSize=(uint)System.Runtime.InteropServices.Marshal.SizeOf(typeof(Identifier)),
+    hWnd=window.Handle,uID=(uint)id,guidItem=Guid.Empty};
+   Rect rect;
+   if(Shell_NotifyIconGetRect(ref identifier,out rect)!=0||
+      rect.Right<=rect.Left||rect.Bottom<=rect.Top||
+      (long)rect.Right-rect.Left>512||(long)rect.Bottom-rect.Top>512)return 0;
+   IntPtr monitor=MonitorFromRect(ref rect,0); // never guess nearest
+   int scale;
+   if(monitor==IntPtr.Zero||GetScaleFactorForMonitor(monitor,out scale)!=0||
+      scale<100||scale>500)return 0;
+   uint dpi=(uint)((scale*96+50)/100);
+   int width=GetSystemMetricsForDpi(49,dpi),height=GetSystemMetricsForDpi(50,dpi);
+   return width==height&&ValidSize(width)?width:0;
+  }catch(Exception){return 0;} // missing API, reflection mismatch, shell restart
+ }
+ // No unverified resize on transient Explorer loss. Before the first
+ // successful shell observation use the current system metric.
+ public static int SelectSize(int notification,int lastConfirmed,int system){
+  if(ValidSize(notification))return notification;
+  if(ValidSize(lastConfirmed))return lastConfirmed;
+  return ValidSize(system)?system:16;
+ }
+}
+public interface IRdcOwnerTrayIconSet : IDisposable {
+ int Size {get;}
+ Icon Get(string frame);
+}
+public sealed class RdcOwnerTrayLegacyCache : IRdcOwnerTrayIconSet {
+ readonly Dictionary<string,Icon> icons=new Dictionary<string,Icon>(StringComparer.Ordinal);
+ readonly List<MemoryStream> streams=new List<MemoryStream>();
+ bool disposed;
+ public int Size {get;private set;}
+ internal RdcOwnerTrayLegacyCache(Dictionary<string,byte[]> assets,int size){
+  if(!RdcOwnerTrayDpi.ValidSize(size))throw new ArgumentOutOfRangeException("size");
+  Size=size;
+  try{
+   foreach(string name in RdcOwnerTrayVisual.ApprovedFrameNames()){
+    var backing=new MemoryStream(assets[name],false);
+    streams.Add(backing);
+    icons.Add(name,new Icon(backing,size,size));
+   }
+  }catch{Dispose();throw;}
+ }
+ public Icon Get(string frame){
+  if(disposed)throw new ObjectDisposedException("RdcOwnerTrayLegacyCache");
+  return icons[frame];
+ }
+ public void Dispose(){
+  if(disposed)return;
+  disposed=true;
+  foreach(Icon icon in icons.Values)try{icon.Dispose();}catch{}
+  icons.Clear();
+  foreach(MemoryStream stream in streams)try{stream.Dispose();}catch{}
+  streams.Clear();
+ }
+}
+// Same frame-key schedule for either source. Stage one complete set, assign
+// its icon, then retire the previous set. The setter can fail after modifying
+// its target; restore the old displayed icon before freeing the candidate.
+public sealed class RdcOwnerTrayFrameSelection : IDisposable {
+ readonly Func<int,IRdcOwnerTrayIconSet> procedural,legacy;
+ readonly Action<Icon> assign;
+ readonly Icon initialIcon; // borrowed from the owner, never disposed here
+ IRdcOwnerTrayIconSet active,uncertain;
+ int attemptedSize;
+ string shownFrame="";
+ bool disposed;
+ public int ActiveSize {get{return active==null?0:active.Size;}}
+ public bool IsProcedural {get;private set;}
+ public int AttemptedSize {get{return attemptedSize;}}
+ public RdcOwnerTrayFrameSelection(Func<int,IRdcOwnerTrayIconSet> procedural,
+   Func<int,IRdcOwnerTrayIconSet> legacy,Action<Icon> assign,Icon initialIcon){
+  if(procedural==null||legacy==null||assign==null)throw new ArgumentNullException();
+  this.procedural=procedural;this.legacy=legacy;this.assign=assign;this.initialIcon=initialIcon;
+ }
+ static IRdcOwnerTrayIconSet Build(Func<int,IRdcOwnerTrayIconSet> factory,int size,string frame){
+  IRdcOwnerTrayIconSet set=null;
+  try{
+   set=factory(size);
+   if(set==null||set.Size!=size||set.Get(frame)==null)throw new InvalidOperationException("R07_INVALID_SET");
+   return set;
+  }catch{if(set!=null)set.Dispose();throw;}
+ }
+ bool TrySwitch(Func<int,IRdcOwnerTrayIconSet> factory,int size,string frame,bool isProcedural){
+  IRdcOwnerTrayIconSet candidate;
+  try{candidate=Build(factory,size,frame);}catch{return false;}
+  try{assign(candidate.Get(frame));}
+  catch{
+   // The target may already borrow candidate. If rollback cannot be
+   // confirmed, retain BOTH until the owner detaches/disposes the tray.
+   try{assign(active==null?initialIcon:active.Get(shownFrame));}
+   catch{uncertain=candidate;throw;}
+   candidate.Dispose();
+   return false;
+  }
+  IRdcOwnerTrayIconSet old=active;
+  active=candidate;IsProcedural=isProcedural;shownFrame=frame;
+  if(old!=null)old.Dispose();
+  return true;
+ }
+ public void Present(int size,string frame){
+  if(disposed)throw new ObjectDisposedException("RdcOwnerTrayFrameSelection");
+  if(uncertain!=null)throw new InvalidOperationException("R07_TRAY_ASSIGNMENT_UNCERTAIN");
+  if(!RdcOwnerTrayDpi.ValidSize(size))throw new ArgumentOutOfRangeException("size");
+  if(active==null||size!=attemptedSize){
+   attemptedSize=size;
+   if(active==null||active.Size!=size){
+    if(RdcOwnerTrayProcedural.SupportsSize(size)&&TrySwitch(procedural,size,frame,true))return;
+    if(TrySwitch(legacy,size,frame,false))return;
+    if(active==null)throw new InvalidOperationException("R07_TRAY_NO_FRAME_SET");
+    // Retain prior valid set; do not retry failed allocations on every tick.
+   }
+  }
+  if(frame!=shownFrame){
+   assign(active.Get(frame));
+   shownFrame=frame;
+  }
+ }
+ // Caller must detach the target first; both sets may be borrowed after
+ // failed assignment/rollback. This object owns no native shell window.
+ public void Dispose(){
+  if(disposed)return;
+  disposed=true;
+  if(active!=null)active.Dispose();
+  if(uncertain!=null)uncertain.Dispose();
+  active=null;uncertain=null;shownFrame="";
+ }
+}
+
 // Pure visual-only phase gate: an animated frame family always finishes its
 // current complete cycle before another visual state is shown. The latest
 // authoritative Host snapshot, tooltip, IPC and Remote control are immediate.
@@ -4077,17 +4262,20 @@ public sealed class RdcOwnerTrayPhaseGate {
   return true;
  }
 }
-// Multi-size PNG-backed Windows icons derived only from the owner-approved tray
-// 04 package. One cached Icon per frame: no Bitmap or HICON allocation on ticks.
+// Tray display uses one size-specific procedural or attested legacy icon set.
+// One cached Icon per frame: no Bitmap or HICON allocation on ordinary ticks.
 public sealed class RdcOwnerTrayVisual : IDisposable {
  readonly NotifyIcon tray;
- readonly Dictionary<string,Icon> icons=new Dictionary<string,Icon>(StringComparer.Ordinal);
- readonly List<MemoryStream> streams=new List<MemoryStream>();
+ readonly Dictionary<string,byte[]> assets=new Dictionary<string,byte[]>(StringComparer.Ordinal);
+ readonly RdcOwnerTrayFrameSelection frames;
+ readonly Stopwatch metricClock=Stopwatch.StartNew();
+ long nextMetricQueryMs;
+ int lastConfirmedSize,desiredSize;
  readonly Stopwatch phase=Stopwatch.StartNew();
  readonly RdcOwnerTrayPhaseGate phaseGate=new RdcOwnerTrayPhaseGate();
  DateTime nextMotionQueryUtc=DateTime.MinValue;
  bool animate=true,disposed=false;
- string shownFrame="",shownTip="";
+ string shownTip="";
  IDictionary<string,string> displayStrings;
  string lastConnectionSemantic="offline",lastActivity="idle";
  bool lastFake=false,hasLastSnapshot=false;
@@ -4141,6 +4329,8 @@ public sealed class RdcOwnerTrayVisual : IDisposable {
  RdcOwnerTrayVisual(string path,NotifyIcon target) {
   if(target==null)throw new ArgumentNullException("target");
   tray=target;
+  frames=new RdcOwnerTrayFrameSelection(size=>new RdcOwnerTrayProceduralCache(size),
+   size=>new RdcOwnerTrayLegacyCache(assets,size),icon=>tray.Icon=icon,tray.Icon);
   try{
    var info=new FileInfo(path);
    if(info.Length<100||info.Length>4194304)throw new InvalidDataException("RC1_TRAY_BUNDLE_SIZE");
@@ -4165,15 +4355,12 @@ public sealed class RdcOwnerTrayVisual : IDisposable {
      byte[] ico=reader.ReadBytes(size);
      if(ico.Length!=size||ico[0]!=0||ico[1]!=0||ico[2]!=1||ico[3]!=0||
         ico[4]!=7||ico[5]!=0)throw new InvalidDataException("RC1_TRAY_ICON_FORMAT");
-     var backing=new MemoryStream(ico,false);
-     streams.Add(backing);
-     // Use the actual Windows notification-area small-icon metric (16px
-     // at 100%, commonly 20/24px at higher DPI), not a default 32px HICON.
-     icons.Add(name,new Icon(backing,SystemInformation.SmallIconSize));
+     assets.Add(name,ico);
     }
     if(reader.BaseStream.Position!=reader.BaseStream.Length)
      throw new InvalidDataException("RC1_TRAY_BUNDLE_EXTRA_BYTES");
    }
+   desiredSize=RdcOwnerTrayDpi.SystemSize();
    animate=MotionEnabled();
    nextMotionQueryUtc=DateTime.UtcNow.AddSeconds(5);
   }catch{Dispose();throw;}
@@ -4286,20 +4473,20 @@ public sealed class RdcOwnerTrayVisual : IDisposable {
   // Only the decorative frame is deferred. At every complete animation
   // boundary the latest Host snapshot wins, not the first queued signal.
   if(phaseGate.Advance(animate,phase.ElapsedMilliseconds))phase.Restart();
-  string frame=Frame(phaseGate.Visible,animate,phase.ElapsedMilliseconds);
-  if(frame!=shownFrame){
-   Icon icon;
-   if(!icons.TryGetValue(frame,out icon))throw new InvalidDataException("RC1_TRAY_FRAME_MISSING");
-   tray.Icon=icon;
-   shownFrame=frame;
+  long now=metricClock.ElapsedMilliseconds;
+  if(now>=nextMetricQueryMs){
+   int observed=RdcOwnerTrayDpi.TryNotificationSize(tray);
+   if(RdcOwnerTrayDpi.ValidSize(observed))lastConfirmedSize=observed;
+   desiredSize=RdcOwnerTrayDpi.SelectSize(observed,lastConfirmedSize,RdcOwnerTrayDpi.SystemSize());
+   nextMetricQueryMs=now+5000;
   }
+  string frame=Frame(phaseGate.Visible,animate,phase.ElapsedMilliseconds);
+  frames.Present(desiredSize,frame);
  }
  public void Dispose(){
   if(disposed)return;
   disposed=true;
-  foreach(var icon in icons.Values)try{icon.Dispose();}catch{}
-  icons.Clear();
-  foreach(var stream in streams)try{stream.Dispose();}catch{}
-  streams.Clear();
+  frames.Dispose();
+  assets.Clear();
  }
 }
