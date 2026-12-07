@@ -1342,6 +1342,30 @@ public sealed class RdcOwnerNoticeActivation {
   Disarm();return accept;
  }
 }
+// R07 consumes only a presentation decision already admitted by R05.
+// No independent incident latch, timer, window creation or activation.
+public sealed class RdcOwnerTaskbarAttention {
+ IntPtr active;
+ long started;
+ public IntPtr Active {get{return active;}}
+ public bool Request(IntPtr target,long now,Func<IntPtr,bool,bool> signal){
+  if(target==IntPtr.Zero||active!=IntPtr.Zero||signal==null)return false;
+  active=target;started=now;
+  try{
+   if(signal(target,true))return true;
+   active=IntPtr.Zero;started=0;return false;
+  }catch{Cancel(signal);return false;}
+ }
+ public void Reconcile(IntPtr eligible,long now,Func<IntPtr,bool,bool> signal){
+  if(active!=IntPtr.Zero&&(active!=eligible||now<started||now-started>=60))
+   Cancel(signal);
+ }
+ public void Cancel(Func<IntPtr,bool,bool> signal){
+  IntPtr target=active;active=IntPtr.Zero;started=0;
+  if(target!=IntPtr.Zero&&signal!=null)try{signal(target,false);}catch{}
+ }
+}
+
 public sealed class RdcOwnerRuntime : IDisposable {
  readonly object gate=new object();
  readonly string sourceRoot, guiScript, stateRoot, ticketFile, instance, generation, trialRoot;
@@ -1438,9 +1462,10 @@ public sealed class RdcOwnerRuntime : IDisposable {
  RdcOwnerCrashRecovery managedRecovery;
  RdcOwnerNoticePolicy noticePolicy;
  RdcOwnerNoticeActivation noticeActivation;
+ RdcOwnerTaskbarAttention taskbarAttention;
  RdcOwnerNoticePolicy NoticePolicy {get{if(noticePolicy==null)noticePolicy=new RdcOwnerNoticePolicy();return noticePolicy;}}
  RdcOwnerNoticeActivation NoticeActivation {get{if(noticeActivation==null)noticeActivation=new RdcOwnerNoticeActivation();return noticeActivation;}}
- void DisarmNotice(){if(noticeActivation!=null)noticeActivation.Disarm();}
+ void DisarmNotice(){if(noticeActivation!=null)noticeActivation.Disarm();CancelTaskbarAttention();}
  void EndNoticeIncident(){if(noticePolicy!=null)noticePolicy.EndIncident();DisarmNotice();}
  RdcOwnerCrashRecovery CrashRecovery {get{if(managedRecovery==null)managedRecovery=new RdcOwnerCrashRecovery();return managedRecovery;}}
  bool managedRecoveryIntent=false,managedRecoveryLaunch=false,managedRecoveryExitEligible=false,managedRecoveryAuthPending=false,managedRecoveryBlocked=false,managedRecoveryFinalUncertain=false;
@@ -2095,18 +2120,62 @@ void RefreshTrayMenu(){
    return RdcUiLanguage.Text(labels,"tray.notice.recoveryRequired","Автовосстановление остановлено. Откройте RDC Relay для переподключения.");
   return "";
  }
+ // Read-only proof of the existing authenticated child, not a launch path.
+ IntPtr VerifiedAttentionWindow(){
+  if(!guiAuthenticated||guiState!="CONNECTED"||gui==null||childPid<=0)return IntPtr.Zero;
+  try{
+   gui.Refresh();
+   if(gui.HasExited||gui.Id!=childPid||gui.SessionId!=childSession||
+      gui.StartTime.ToUniversalTime().Ticks!=childBorn)return IntPtr.Zero;
+   return RdcOwnerActivate.FindOwnedWindow(childPid);
+  }catch{return IntPtr.Zero;}
+ }
+ bool SignalTaskbarAttention(IntPtr target,bool start){
+  // Recheck identity for both start and cancellation; never signal a stale
+  // or replacement HWND, even when cleanup would otherwise be useful.
+  return target!=IntPtr.Zero&&VerifiedAttentionWindow()==target&&
+   RdcOwnerActivate.SignalBackgroundAttention(target,childPid,start);
+ }
+ void CancelTaskbarAttention(){
+  if(taskbarAttention!=null)taskbarAttention.Cancel(SignalTaskbarAttention);
+ }
+ IntPtr EligibleAttentionWindow(){
+  IntPtr target=VerifiedAttentionWindow();
+  return RdcOwnerActivate.CanSignalBackgroundAttention(target,childPid)?target:IntPtr.Zero;
+ }
+ void ReconcileTaskbarAttention(bool allowed){
+  if(taskbarAttention==null||taskbarAttention.Active==IntPtr.Zero)return;
+  try{
+   bool keep=allowed&&CurrentNoticeKind()!=RdcOwnerNoticeKind.None&&
+    RdcOwnerNoticePreference.Enabled(RdcOwnerNoticePreference.CurrentPath);
+   taskbarAttention.Reconcile(keep?EligibleAttentionWindow():IntPtr.Zero,RecoveryNow(),SignalTaskbarAttention);
+  }catch{CancelTaskbarAttention();}
+ }
+ void RequestTaskbarAttention(RdcOwnerNoticeKind kind){
+  if(kind==RdcOwnerNoticeKind.None)return;
+  try{
+   IntPtr target=EligibleAttentionWindow();
+   if(target==IntPtr.Zero)return;
+   if(taskbarAttention==null)taskbarAttention=new RdcOwnerTaskbarAttention();
+   if(taskbarAttention.Request(target,RecoveryNow(),SignalTaskbarAttention))
+    Append("host","background taskbar attention requested: "+kind.ToString());
+  }catch{CancelTaskbarAttention();} // never suppress the existing R05 balloon
+ }
+
  void AdvanceManagedNotice(){
   // Existing UI pulse, never another timer or Remote command. A disabled or
   // unavailable presentation consumes the incident instead of creating backlog.
   try{
    bool allowed=NoticeContextAllowed()&&!PowerSuspended()&&tray!=null&&tray.Visible;
    if(!allowed)DisarmNotice();
+   ReconcileTaskbarAttention(allowed);
    RdcOwnerNoticeKind kind=ObserveManagedNotice(allowed);
    if(kind==RdcOwnerNoticeKind.None)return;
    if(!RdcOwnerNoticePreference.Enabled(RdcOwnerNoticePreference.CurrentPath)){DisarmNotice();return;}
    var labels=RdcUiLanguage.LoadResources(sourceRoot,RdcUiLanguage.Current);
    string body=NoticeBody(kind,labels);
    if(String.IsNullOrEmpty(body))return;
+   RequestTaskbarAttention(kind);
    NoticeActivation.Arm(kind,RecoveryNow());
    tray.ShowBalloonTip(3000,"RDC Relay",body,ToolTipIcon.Warning);
    Append("host","background notification requested: "+kind.ToString());
@@ -2185,6 +2254,7 @@ void RefreshTrayMenu(){
  public void OpenGui(){
   lock(gate){
    if(disposed||exitRequested||WindowsEnding)return;
+   CancelTaskbarAttention(); // explicit user activation owns any subsequent focus-denial feedback
    if(guiState=="UNVERIFIED"){
     NotifyGuiOpenIssue("open denied: unverified",
       "Окно RDC Relay не удалось проверить. Remote продолжает работу; проверьте журнал.");
@@ -3672,6 +3742,7 @@ void RefreshTrayMenu(){
     }
    }
    if(verb=="DETACH"){
+    CancelTaskbarAttention();
     guiAuthenticated=false;guiState="DETACHED";Append("gui","detached");
     return Answer("ACK",requestId,new {detached=true});
    }
@@ -3826,6 +3897,44 @@ public static class RdcOwnerActivate {
  }
  [System.Runtime.InteropServices.DllImport("user32.dll")]
  public static extern bool FlashWindowEx(ref FlashInfo info);
+ [System.Runtime.InteropServices.DllImport("user32.dll",EntryPoint="GetWindowLongW",SetLastError=true)]
+ static extern int GetWindowLong(IntPtr h,int index);
+ [System.Runtime.InteropServices.DllImport("user32.dll")]
+ static extern IntPtr GetWindow(IntPtr h,uint command);
+ [System.Runtime.InteropServices.DllImport("dwmapi.dll")]
+ static extern int DwmGetWindowAttribute(IntPtr h,uint attribute,out int value,int size);
+ [System.Runtime.InteropServices.DllImport("user32.dll",CharSet=System.Runtime.InteropServices.CharSet.Auto)]
+ static extern bool SystemParametersInfo(uint action,uint param,out bool enabled,uint flags);
+ static bool IsOwnedMarkedWindow(IntPtr h,int pid){
+  uint actual;
+  return pid>0&&h!=IntPtr.Zero&&IsWindow(h)&&
+   GetWindowThreadProcessId(h,out actual)!=0&&actual==(uint)pid&&IsMainCaption(h);
+ }
+ public static bool CanSignalBackgroundAttention(IntPtr h,int pid){
+  try{
+   if(!IsOwnedMarkedWindow(h,pid)||!IsWindowVisible(h))return false;
+   int style=GetWindowLong(h,-20);
+   // No tool window, nonactivating window, owned modal or cloaked window.
+   if((style&0x08000080)!=0||GetWindow(h,4)!=IntPtr.Zero)return false;
+   int cloaked;
+   if(DwmGetWindowAttribute(h,14,out cloaked,4)!=0||cloaked!=0)return false;
+   IntPtr foreground=GetForegroundWindow();uint foregroundPid;
+   if(foreground==IntPtr.Zero||GetWindowThreadProcessId(foreground,out foregroundPid)==0||
+      foregroundPid==(uint)pid)return false;
+   bool motion;
+   return SystemParametersInfo(0x1042,0,out motion,0)&&motion;
+  }catch{return false;}
+ }
+ public static bool SignalBackgroundAttention(IntPtr h,int pid,bool start){
+  if(!IsOwnedMarkedWindow(h,pid))return false;
+  if(start&&!CanSignalBackgroundAttention(h,pid))return false;
+  var flash=new FlashInfo{cbSize=(uint)System.Runtime.InteropServices.Marshal.SizeOf(typeof(FlashInfo)),
+   hwnd=h,dwFlags=start?2u:0u,dwCount=start?3u:0u,dwTimeout=0};
+  // Return value is the prior active state, not a delivery/success bit.
+  FlashWindowEx(ref flash);
+  return true; // request issued, not proof of shell rendering
+ }
+
  public static string OpenOwned(IntPtr handle,int expectedPid) {
   if(handle==IntPtr.Zero || !IsWindow(handle))return "NO_WINDOW";
   uint windowPid=0;

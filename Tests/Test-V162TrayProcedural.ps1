@@ -279,4 +279,105 @@ try{
  $notify.Visible=$false;$notify.Dispose()
  if($visual){$visual.Dispose()}
 }
+# NEXT-R07 attention: R05 owns admission, this object only owns one
+# bounded presentation lease. Fake sink never invokes Win32 or any GUI.
+$script:attentionCalls=New-Object 'System.Collections.Generic.List[string]'
+$script:attentionThrow=$false;$script:attentionRefuse=$false
+$sink=[Func[IntPtr,bool,bool]]{
+ param($handle,$start)
+ $script:attentionCalls.Add(("{0}:{1}" -f $handle.ToInt64(),$start))
+ if($start -and $script:attentionThrow){throw 'injected native signal failure'}
+ return (-not $script:attentionRefuse)
+}
+$attention=New-Object RdcOwnerTaskbarAttention
+$first=[IntPtr]101;$replacement=[IntPtr]202
+$policy=New-Object RdcOwnerNoticePolicy
+Check (!$attention.Request([IntPtr]::Zero,100,$sink) -and $script:attentionCalls.Count -eq 0) 'absent GUI never issues taskbar attention'
+$kind=$policy.Observe($false,$true,$true,$true)
+Check ($kind -eq [RdcOwnerNoticeKind]::RecoveryRequired -and $attention.Request($first,100,$sink)) 'R05 recovery decision admits one bounded attention request'
+foreach($i in 1..1000){
+ $kind=$policy.Observe($false,$true,$true,$true)
+ if($kind -ne [RdcOwnerNoticeKind]::None){[void]$attention.Request($first,101,$sink)}
+ $attention.Reconcile($first,101,$sink)
+}
+Check ($script:attentionCalls.Count -eq 1 -and $attention.Active -eq $first) 'repeated ticks do not flash again'
+$kind=$policy.Observe($true,$true,$true,$true)
+Check ($kind -eq [RdcOwnerNoticeKind]::AuthorizationRequired -and !$attention.Request($first,102,$sink) -and $script:attentionCalls.Count -eq 1) 'R05 escalation does not overlap an active flash lease'
+$attention.Reconcile([IntPtr]::Zero,103,$sink)
+Check ($attention.Active -eq [IntPtr]::Zero -and $script:attentionCalls[-1] -eq '101:False') 'focus resolution or unavailable context cancels attention once'
+$count=$script:attentionCalls.Count
+$attention.Cancel($sink)
+Check ($script:attentionCalls.Count -eq $count) 'cancel idempotent and cannot cancel later explicit activation fallback'
+Check ($policy.Observe($true,$true,$true,$true) -eq [RdcOwnerNoticeKind]::None) 'foreground loss or new HWND cannot replay consumed incident'
+$policy.EndIncident()
+Check ($policy.Observe($true,$false,$false,$true) -eq [RdcOwnerNoticeKind]::None -and $policy.Observe($true,$false,$true,$true) -eq [RdcOwnerNoticeKind]::None) 'notifications disabled and re-enabled do not replay attention'
+$policy.EndIncident()
+Check ($policy.Observe($true,$false,$true,$false) -eq [RdcOwnerNoticeKind]::None -and $policy.Observe($true,$false,$true,$true) -eq [RdcOwnerNoticeKind]::None) 'power or unavailable presentation suppression is not replayed'
+[void]$attention.Request($first,200,$sink)
+$attention.Reconcile($replacement,201,$sink)
+Check ($attention.Active -eq [IntPtr]::Zero -and $script:attentionCalls[-1] -eq '101:False') 'replacement target cancels old lease, never automatically flashes replacement'
+[void]$attention.Request($first,300,$sink)
+$attention.Reconcile($first,359,$sink)
+Check ($attention.Active -eq $first) 'finite lease not prematurely expired'
+$attention.Reconcile($first,360,$sink)
+Check ($attention.Active -eq [IntPtr]::Zero -and $script:attentionCalls[-1] -eq '101:False') 'lease expires after 60 monotonic seconds'
+[void]$attention.Request($first,400,$sink)
+$attention.Reconcile($first,399,$sink)
+Check ($attention.Active -eq [IntPtr]::Zero) 'monotonic regression cancels lease'
+$script:attentionRefuse=$true
+Check (!$attention.Request($first,500,$sink) -and $attention.Active -eq [IntPtr]::Zero) 'native stale identity refusal does not retain lease'
+$script:attentionRefuse=$false;$script:attentionThrow=$true
+Check (!$attention.Request($first,501,$sink) -and $attention.Active -eq [IntPtr]::Zero -and $script:attentionCalls[-1] -eq '101:False') 'signal exception attempts bounded cleanup and clears lease'
+$script:attentionThrow=$false
+# Host route without constructor, visible window, actual preference or IPC.
+$hostFixture=[Runtime.Serialization.FormatterServices]::GetUninitializedObject([RdcOwnerRuntime])
+$flags=[Reflection.BindingFlags]'Instance,NonPublic'
+$ht=$hostFixture.GetType()
+function HostPut($name,$value){$ht.GetField($name,$flags).SetValue($hostFixture,$value)}
+function HostCall($name,[object[]]$argsForCall){$ht.GetMethod($name,$flags).Invoke($hostFixture,$argsForCall)}
+HostPut 'managedMode' $true
+HostPut 'managedAuthFailure' 'Remote session expired'
+$kind=HostCall 'ObserveManagedNotice' @($true)
+Check ($kind -eq [RdcOwnerNoticeKind]::AuthorizationRequired) 'actual Host selects R05 decision for terminal auth'
+[void](HostCall 'RequestTaskbarAttention' @($kind))
+Check ($null -eq $ht.GetField('taskbarAttention',$flags).GetValue($hostFixture)) 'actual Host cannot create attention lease without authenticated existing GUI'
+Check ((HostCall 'ObserveManagedNotice' @($true)) -eq [RdcOwnerNoticeKind]::None) 'actual Host does not replay decision when GUI absent'
+# Native rejection fixture: private invisible Form only; never show/activate.
+Add-Type -TypeDefinition @'
+using System;
+using System.Runtime.InteropServices;
+public static class R07AttentionFixture {
+ [DllImport("user32.dll",CharSet=CharSet.Unicode)] public static extern bool SetProp(IntPtr h,string name,IntPtr data);
+ [DllImport("user32.dll",CharSet=CharSet.Unicode)] public static extern IntPtr RemoveProp(IntPtr h,string name);
+}
+'@
+$form=New-Object Windows.Forms.Form
+$form.Text='RDC Relay'
+$form.ShowInTaskbar=$false
+$hwnd=$form.Handle
+$pidNow=[Diagnostics.Process]::GetCurrentProcess().Id
+$marker='RdcRelay.AuthenticatedMainWindow.v1'
+try{
+ Check (![RdcOwnerActivate]::CanSignalBackgroundAttention($hwnd,$pidNow)) 'unmarked same-caption HWND is refused'
+ Check ([R07AttentionFixture]::SetProp($hwnd,$marker,[IntPtr]1)) 'private test HWND carries marker'
+ Check (![RdcOwnerActivate]::CanSignalBackgroundAttention($hwnd,$pidNow)) 'marked hidden HWND is refused'
+ Check (![RdcOwnerActivate]::SignalBackgroundAttention($hwnd,$pidNow,$true)) 'hidden HWND cannot issue start flash'
+ Check (![RdcOwnerActivate]::SignalBackgroundAttention($hwnd,$pidNow+1,$true) -and ![RdcOwnerActivate]::SignalBackgroundAttention($hwnd,$pidNow+1,$false)) 'foreign PID cannot start or stop flash'
+ Check (!$form.Visible) 'fixture remains invisible'
+}finally{[void][R07AttentionFixture]::RemoveProp($hwnd,$marker);$form.Dispose()}
+Check (![RdcOwnerActivate]::SignalBackgroundAttention($hwnd,$pidNow,$true) -and ![RdcOwnerActivate]::SignalBackgroundAttention($hwnd,$pidNow,$false)) 'destroyed HWND cannot start or stop flash'
+# Structural guards cover actual connection points; positive native visible
+# shell feedback remains a separate disposable Windows guest acceptance gate.
+$raw=Get-Content (Join-Path $src 'RdcOwnerRuntime.cs') -Raw
+$advance=$raw.Substring($raw.IndexOf(' void AdvanceManagedNotice(){'),$raw.IndexOf(' bool ConsumeNoticeClick(')-$raw.IndexOf(' void AdvanceManagedNotice(){'))
+Check (([regex]::Matches($advance,'ObserveManagedNotice\(')).Count -eq 1 -and $advance.IndexOf('ObserveManagedNotice(allowed)') -lt $advance.IndexOf('RequestTaskbarAttention(kind)')) 'one actual R05 observation precedes attention route'
+Check ($advance.IndexOf('RdcOwnerNoticePreference.Enabled') -lt $advance.IndexOf('RequestTaskbarAttention(kind)') -and $advance.Contains('tray.ShowBalloonTip(3000')) 'same R05 preference controls flash and original balloon remains'
+$start=$raw.IndexOf(' public static bool SignalBackgroundAttention(');$end=$raw.IndexOf(' public static string OpenOwned(', $start)
+$native=$raw.Substring($start,$end-$start)
+Check ($native.Contains('dwFlags=start?2u:0u,dwCount=start?3u:0u,dwTimeout=0') -and !$native.Contains('ShowWindow(') -and !$native.Contains('SetForegroundWindow(')) 'native background route is FLASHW_TRAY x3 or FLASHW_STOP only'
+$start=$raw.IndexOf(' IntPtr VerifiedAttentionWindow(){');$end=$raw.IndexOf(' void AdvanceManagedNotice(){',$start)
+$route=$raw.Substring($start,$end-$start)
+Check ($route.Contains('!guiAuthenticated||guiState!="CONNECTED"') -and $route.Contains('gui.SessionId!=childSession') -and $route.Contains('gui.StartTime.ToUniversalTime().Ticks!=childBorn') -and $route.Contains('VerifiedAttentionWindow()==target')) 'actual Host verifies authentication PID session birth and exact HWND for start and stop'
+Check (!$route.Contains('OpenGui(') -and !$route.Contains('StartManagedRemote(') -and !$route.Contains('ObserveManagedNotice(')) 'attention path does not open GUI or touch Remote or repeat admission'
+Check ($raw.Contains('CancelTaskbarAttention(); // explicit user activation') -and $raw.Contains('CancelTaskbarAttention();}'+[Environment]::NewLine+' void EndNoticeIncident')) 'existing disarm and explicit activation cancel attention separately'
 "RDC_TRAY_PROCEDURAL_PASS=$n FAIL=0"
