@@ -138,6 +138,10 @@ exit $code
  $emit=$builder.IndexOf("Write-Output ('RC1_FULL_PACKAGE='+")
  Check ($pre -gt 0 -and $pre -lt $create -and $create -lt $compile -and $compile -lt $archive -and $archive -lt $post -and $post -lt $emit) 'actual builder gate order before compile and after ZIP, before success output'
  Check ($builder.Contains('RC1_WRONG_FEATURE_BRANCH') -and $builder.IndexOf('RC1_WRONG_FEATURE_BRANCH') -lt $pre -and $builder.Contains('NONPUBLIC_RELEASE_PROFILE_UNSUPPORTED')) 'branch restriction and private release distinction retained'
+ $privateBranch="!($branch -ceq 'integration/v1.6.2-qualification' -and $ReleaseQualification -and !$PublicPreflight -and $QualificationVersion -ceq '1.6.2')"
+ $wrapper=[IO.File]::ReadAllText((Join-Path $repo 'Scripts\\build-v16-release.ps1'))
+ $wrapperBranch="!($branch -ceq 'integration/v1.6.2-qualification' -and !$PublicPreflight -and $QualificationVersion -ceq '1.6.2')"
+ Check ($builder.Contains($privateBranch) -and $wrapper.Contains($wrapperBranch)) '1.6.2 branch is restricted to private numeric qualification; public preflight remains denied'
  $pending=Join-Path $stage 'build-test-evidence.json';$temp=$pending+'.tmp'
  [IO.File]::WriteAllText($pending,'pending');[IO.File]::WriteAllText($temp,'verified')
  [IO.File]::Replace($temp,$pending,($pending+'.pending.bak'))
